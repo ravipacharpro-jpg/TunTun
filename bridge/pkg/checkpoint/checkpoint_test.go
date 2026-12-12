@@ -243,6 +243,9 @@ func TestDeleteOldKeepsNewAndLookup(t *testing.T) {
 	p := m.projects[projectKey(proj)]
 	p.mu.Lock()
 	p.find(old.ID).Time = time.Now().Add(-40 * 24 * time.Hour).UnixMilli()
+	if err := p.saveRecordsLocked(); err != nil {
+		t.Fatal(err)
+	}
 	p.mu.Unlock()
 
 	res, err := m.Delete(DeleteRequest{Project: proj, OlderThanDays: 30})
