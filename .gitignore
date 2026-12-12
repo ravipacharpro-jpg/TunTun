@@ -8,3 +8,5 @@ local.properties
 *.iml
 app/release.jks
 app/debug.jks
+
+.kotlin/
