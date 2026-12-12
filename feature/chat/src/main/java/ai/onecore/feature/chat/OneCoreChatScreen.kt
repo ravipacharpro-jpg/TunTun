@@ -3299,10 +3299,6 @@ private fun MessageBubble(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (msg.isUser) Alignment.End else Alignment.Start,
     ) {
-        if (!msg.isUser && msg.steps.isNotEmpty()) {
-            ManusTaskTimelineCard(steps = msg.steps, initiallyExpanded = false)
-            Spacer(modifier = Modifier.height(6.dp))
-        }
         if (msg.isUser) {
             Surface(
                 onClick = { showUserActions = !showUserActions },
@@ -3394,6 +3390,11 @@ private fun MessageBubble(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
                 richOpenCodeMode = msg.agent == AgentKind.OPENCODE,
             )
+        }
+        // AntiGem-style execution card: commands/steps belong BELOW the answer, not above it.
+        if (!msg.isUser && msg.steps.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            ManusTaskTimelineCard(steps = msg.steps, initiallyExpanded = false)
         }
         if (!msg.isUser && msg.attachmentPaths.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))

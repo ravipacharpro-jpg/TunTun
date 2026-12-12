@@ -1111,7 +1111,9 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                             val resolvedText = combinedText.ifBlank { "Task completed." }
                             return@coroutineScope LocalOpenCodeOutcome(
                                 text = resolvedText,
-                                toolSteps = allToolSteps,
+                                // Only steps emitted during THIS run: a reused session must not attach
+                                // the previous turns' command cards to the new answer.
+                                toolSteps = allToolSteps.filter { it.id in emittedSteps }.distinctBy { it.id },
                             )
                         }
                     } else if (activeForm.get() == null && resumeGracePolls == 0 && sessionIdle && !anyRunningTool && (allToolSteps.isNotEmpty() || silentPolls >= 4)) {
