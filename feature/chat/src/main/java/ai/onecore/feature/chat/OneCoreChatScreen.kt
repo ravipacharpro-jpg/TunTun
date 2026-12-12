@@ -413,6 +413,9 @@ fun OneCoreChatScreen(
     val composerFocus = remember { FocusRequester() }
     val messages = remember { mutableStateListOf<ChatMessage>() }
     val liveSteps = remember { mutableStateListOf<AgentStep>() }
+    // Text of an assistant bubble that was committed to the list mid-run (when the user
+    // steers an already-running session). Used to avoid showing that text twice.
+    var committedStreamText by remember { mutableStateOf("") }
     var isRunning by remember { mutableStateOf(false) }
     var streamingText by remember { mutableStateOf("") }
     var displayedStreamText by remember { mutableStateOf("") }
@@ -963,6 +966,7 @@ fun OneCoreChatScreen(
         editingIndex = null
         messages.clear()
         liveSteps.clear()
+        committedStreamText = ""
         queuedPrompts.clear()
         pendingQuestion = null
         questionSending = false
@@ -978,6 +982,7 @@ fun OneCoreChatScreen(
             messages.clear()
             messages.addAll(loaded)
             liveSteps.clear()
+            committedStreamText = ""
             streamingText = ""
             displayedStreamText = ""
             pendingQuestion = null
@@ -1008,6 +1013,7 @@ fun OneCoreChatScreen(
         }
         streamingText = ""
         liveSteps.clear()
+        committedStreamText = ""
         pendingQuestion = null
         questionSending = false
         questionError = null
@@ -1040,10 +1046,29 @@ fun OneCoreChatScreen(
             // session (delivered before the next model call) instead of waiting in a local queue.
             val steerSession = activeRemoteSessionId ?: chatRemoteSessionId
             if (activeAgent == AgentKind.OPENCODE && activeCustomAgent == null && !steerSession.isNullOrBlank()) {
+                // Freeze the in-flight reply BEFORE starting the steer call. Doing this after
+                // steer() returns let the run finish first, so the reply landed below the new
+                // user bubble. Here the ordering is decided synchronously on the UI thread.
+                val partial = streamingText.trim()
+                if (partial.isNotBlank()) {
+                    messages.add(
+                        ChatMessage(
+                            isUser = false,
+                            agent = activeAgent,
+                            text = partial,
+                            steps = liveSteps.toList(),
+                        )
+                    )
+                    committedStreamText = partial
+                    streamingText = ""
+                    displayedStreamText = ""
+                    liveSteps.clear()
+                }
                 scope.launch {
                     val sent = orchestrator.steer(steerSession, promptToAgent)
                     if (sent.isSuccess) {
                         messages.add(ChatMessage(isUser = true, agent = activeAgent, text = displayPrompt, imagePath = userImagePath))
+                        resolvedHistoryRepo.saveSession(currentSessionId, activeAgent, messages.toList(), customAgentId = activeCustomAgent?.id)
                     } else {
                         // Keep the message instead of losing it when the live run cannot take it.
                         queuedPrompts.add(Triple(promptToAgent, displayPrompt, userImagePath))
@@ -1065,7 +1090,9 @@ fun OneCoreChatScreen(
             messages.add(ChatMessage(isUser = true, agent = activeAgent, text = displayPrompt, imagePath = userImagePath))
         }
         liveSteps.clear()
+        committedStreamText = ""
         streamingText = ""
+        displayedStreamText = ""
         activeRemoteSessionId = null
         isRunning = true
         val sessionIdForRun = currentSessionId
@@ -1138,6 +1165,9 @@ fun OneCoreChatScreen(
                         is OrchestratorEvent.Completed -> {
                             pendingQuestion = null
                             questionSending = false
+                            // Keep the tool strip with its message: snapshot the live steps before
+                            // clearing them, then store them on the final assistant message.
+                            val liveSnapshot = liveSteps.toList()
                             liveSteps.clear()
                             val streamed = streamingText.trim()
                             streamingText = ""
@@ -1149,7 +1179,12 @@ fun OneCoreChatScreen(
                             } else {
                                 event.finalMessage
                             }
-                            messages.add(finalMessage)
+                            val finalText = stripAlreadyShownText(finalMessage.text, committedStreamText)
+                            val finalSteps = (finalMessage.steps + liveSnapshot).distinctBy { it.id }
+                            if (finalText.isNotBlank() || finalSteps.isNotEmpty()) {
+                                messages.add(finalMessage.copy(text = finalText, steps = finalSteps))
+                            }
+                            committedStreamText = ""
                             resolvedHistoryRepo.saveSession(sessionIdForRun, activeAgent, messages.toList(), customAgentId = activeCustomAgent?.id)
                             isRunning = false
                         }
@@ -1161,10 +1196,18 @@ fun OneCoreChatScreen(
                     // Keep whatever the model already streamed instead of dropping it on a broken stream.
                     val partial = streamingText.trim()
                     if (partial.isNotBlank()) {
-                        messages.add(ChatMessage(isUser = false, agent = activeAgent, text = partial))
+                        messages.add(
+                            ChatMessage(
+                                isUser = false,
+                                agent = activeAgent,
+                                text = stripAlreadyShownText(partial, committedStreamText),
+                                steps = liveSteps.toList(),
+                            )
+                        )
                         resolvedHistoryRepo.saveSession(sessionIdForRun, activeAgent, messages.toList(), customAgentId = activeCustomAgent?.id)
                     }
                     streamingText = ""
+                    committedStreamText = ""
                     retryPrompt = promptToAgent
                     runError = t.message?.takeIf { it.isNotBlank() }
                         ?: "The connection dropped before the reply finished. Tap Retry to send it again."
@@ -2026,11 +2069,7 @@ fun OneCoreChatScreen(
                                 val (pct, statusText) = imageGenProgress!!
                                 ImageGenerationProgressCard(percent = pct, status = statusText)
                             }
-                        } else if (liveSteps.isNotEmpty()) {
-                            item(key = "live-steps") {
-                                ManusTaskTimelineCard(steps = liveSteps.toList(), initiallyExpanded = false, isLive = true)
-                            }
-                        } else if (isRunning && displayedStreamText.isBlank()) {
+                        } else if (isRunning && displayedStreamText.isBlank() && liveSteps.isEmpty()) {
                             item(key = "typing-pill") {
                                 val lastUserPrompt = messages.lastOrNull { it.isUser }?.text.orEmpty().lowercase()
                                 val ackText = when {
@@ -2101,15 +2140,30 @@ fun OneCoreChatScreen(
                                 }
                             }
                         }
-                        if (displayedStreamText.isNotBlank()) {
+                        if (displayedStreamText.isNotBlank() || (isRunning && liveSteps.isNotEmpty())) {
                             item(key = "streaming-bubble") {
-                                MessageBubble(
-                                    msg = ChatMessage(isUser = false, agent = activeAgent, text = displayedStreamText),
-                                    onCopy = {
-                                        clipboard.setText(AnnotatedString(streamingText.ifBlank { displayedStreamText }))
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    },
-                                )
+                                // Keep the live tool/command strip attached to the assistant bubble
+                                // it belongs to. A single floating strip above the list looked like a
+                                // stuck UI element once the reply had already arrived.
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    if (liveSteps.isNotEmpty()) {
+                                        ManusTaskTimelineCard(
+                                            steps = liveSteps.toList(),
+                                            initiallyExpanded = false,
+                                            isLive = isRunning,
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    }
+                                    if (displayedStreamText.isNotBlank()) {
+                                        MessageBubble(
+                                            msg = ChatMessage(isUser = false, agent = activeAgent, text = displayedStreamText),
+                                            onCopy = {
+                                                clipboard.setText(AnnotatedString(streamingText.ifBlank { displayedStreamText }))
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            },
+                                        )
+                                    }
+                                }
                             }
                         }
                         if (queuedPrompts.isNotEmpty()) {
@@ -3273,6 +3327,17 @@ private fun RunErrorCard(
     }
 }
 
+private fun stripAlreadyShownText(text: String, committed: String): String {
+    if (committed.isBlank()) return text
+    val full = text.trim()
+    val already = committed.trim()
+    return when {
+        full == already -> ""
+        full.startsWith(already) -> full.removePrefix(already).trim()
+        else -> text
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MessageBubble(
@@ -3599,8 +3664,14 @@ private fun ManusTaskTimelineCard(steps: List<AgentStep>, initiallyExpanded: Boo
             if (isLive) "Running command..." else "Executed commands"
         listOf("fetch", "search", "obscura", "web", "http").any { latestKey.contains(it) } ->
             if (isLive) "Browsing..." else "Researched web"
-        else -> if (isLive) "Working..." else "Completed actions"
+        else -> if (isLive) "Working..." else "Worked"
     }
+    val thoughtCount = steps.count { s ->
+        listOf("thought", "think", "reason").any { k ->
+            s.title.contains(k, ignoreCase = true) || s.detail.contains(k, ignoreCase = true)
+        }
+    }
+    val toolCount = (steps.size - thoughtCount).coerceAtLeast(0)
     Surface(
         shape = OneCoreTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surface,
@@ -3623,6 +3694,14 @@ private fun ManusTaskTimelineCard(steps: List<AgentStep>, initiallyExpanded: Boo
                     modifier = Modifier.weight(1f),
                 )
                 Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+            if (!isLive && steps.isNotEmpty()) {
+                Text(
+                    text = listOf("$toolCount tool calls", "$thoughtCount thoughts").joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, top = 2.dp),
+                )
             }
             AnimatedVisibility(
                 visible = expanded,
