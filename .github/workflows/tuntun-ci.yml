@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - feat/local-preview
   workflow_dispatch:
 
 permissions:
