@@ -1037,6 +1037,13 @@ fun OneCoreChatScreen(
         runError = null
         retryPrompt = null
         if (isRunning && !alreadyAddedToChat) {
+            // Freeze the in-flight answer before the new user bubble so the order stays
+            // reply -> user -> next reply (never user -> old reply continuing underneath).
+            if (streamingText.isNotBlank()) {
+                messages.add(ChatMessage(isUser = false, agent = activeAgent, text = streamingText.trim()))
+                streamingText = ""
+                liveSteps.clear()
+            }
             // AntiGem-style steering: a message typed mid-run goes straight into the live OpenCode
             // session (delivered before the next model call) instead of waiting in a local queue.
             val steerSession = activeRemoteSessionId ?: chatRemoteSessionId
@@ -2029,11 +2036,7 @@ fun OneCoreChatScreen(
                                 val (pct, statusText) = imageGenProgress!!
                                 ImageGenerationProgressCard(percent = pct, status = statusText)
                             }
-                        } else if (liveSteps.isNotEmpty()) {
-                            item(key = "live-steps") {
-                                ManusTaskTimelineCard(steps = liveSteps.toList(), initiallyExpanded = false, isLive = true)
-                            }
-                        } else if (isRunning && displayedStreamText.isBlank()) {
+                        } else if (isRunning && displayedStreamText.isBlank() && liveSteps.isEmpty()) {
                             item(key = "typing-pill") {
                                 val lastUserPrompt = messages.lastOrNull { it.isUser }?.text.orEmpty().lowercase()
                                 val ackText = when {
@@ -2113,6 +2116,12 @@ fun OneCoreChatScreen(
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     },
                                 )
+                            }
+                        }
+                        // Live tool/step card belongs under the streaming answer, not above it.
+                        if (imageGenProgress == null && liveSteps.isNotEmpty()) {
+                            item(key = "live-steps") {
+                                ManusTaskTimelineCard(steps = liveSteps.toList(), initiallyExpanded = false, isLive = true)
                             }
                         }
                         if (queuedPrompts.isNotEmpty()) {
