@@ -6,7 +6,7 @@ import android.os.Build
 import android.provider.Settings
 
 /**
- * Shared preferences & control bridge for the Apple-style Dynamic Island Voice Assistant.
+ * Shared preferences & control bridge for the TunTun Assistant floating voice pill.
  */
 object DynamicIslandPrefs {
     private const val PREFS_NAME = "onecore_ui_prefs"

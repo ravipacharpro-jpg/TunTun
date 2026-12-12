@@ -3289,8 +3289,6 @@ private fun MessageBubble(
 ) {
     var copied by remember { mutableStateOf(false) }
     var showUserActions by remember(msg.id) { mutableStateOf(false) }
-    val isLongMessage = !msg.isUser && msg.text.length > 900
-    var expanded by remember(msg.id) { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
             delay(1400)
@@ -3388,44 +3386,14 @@ private fun MessageBubble(
                 }
             }
         } else {
-            Column {
-                Box(
-                    modifier = if (isLongMessage && !expanded) {
-                        Modifier.fillMaxWidth().heightIn(max = 380.dp).clipToBounds()
-                    } else {
-                        Modifier.fillMaxWidth()
-                    },
-                ) {
-                    OneCoreMarkdownText(
-                        markdown = msg.text,
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
-                        richOpenCodeMode = msg.agent == AgentKind.OPENCODE,
-                    )
-                }
-                if (isLongMessage) {
-                    Row(
-                        modifier = Modifier
-                            .clickable { expanded = !expanded }
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Rounded.ExpandMore,
-                            contentDescription = if (expanded) "Show less" else "Show more",
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = if (expanded) "Show less" else "Show more",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
+            // Messages are always shown in full: the old "Show more / Show less" row was
+            // confusing and hid the end of long answers under a card.
+            OneCoreMarkdownText(
+                markdown = msg.text,
+                textColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
+                richOpenCodeMode = msg.agent == AgentKind.OPENCODE,
+            )
         }
         if (!msg.isUser && msg.attachmentPaths.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))

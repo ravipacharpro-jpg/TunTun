@@ -85,7 +85,7 @@ object GitHubDeviceAuth {
             readTimeout = 8000
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("Authorization", "Bearer $token")
-            setRequestProperty("User-Agent", "OneCore-Android")
+            setRequestProperty("User-Agent", "TunTun-Android")
         }
         val body = conn.inputStream.bufferedReader().use { it.readText() }
         JSONObject(body).optString("login", "github-user")

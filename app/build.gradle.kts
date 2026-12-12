@@ -8,15 +8,10 @@ android {
     namespace = "ai.onecore.app"
     compileSdk = 35
 
-    val localVersionCode = runCatching {
-        providers.exec {
-            workingDir = rootProject.projectDir
-            commandLine("git", "rev-list", "--count", "HEAD")
-        }.standardOutput.asText.get().trim().toInt()
-    }.getOrDefault(1)
-    val envVersionCode = System.getenv("VERSION_CODE")?.toIntOrNull()
-        ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-    val computedVersionCode = maxOf(envVersionCode ?: 0, localVersionCode).coerceAtLeast(3)
+    // Monotonic across repo moves and fresh clones: never derive the version from local git
+    // history (a shorter history would make the update invisible to installed builds).
+    val computedVersionCode = System.getenv("VERSION_CODE")?.toIntOrNull()
+        ?: (System.currentTimeMillis() / 60_000L).toInt()
 
     defaultConfig {
         applicationId = "ai.tuntun.app"
@@ -26,7 +21,8 @@ android {
         // The app is distributed as a direct APK, not via Play Store, so 28 is kept.
         targetSdk = 28
         versionCode = computedVersionCode
-        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.2.0"
+        versionName = (System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.2.0") +
+            " ($computedVersionCode)"
         ndk { abiFilters += listOf("arm64-v8a") }
         val startioAppId = System.getenv("STARTIO_APP_ID")?.takeIf { it.isNotBlank() }
             ?: "211784580"
@@ -44,28 +40,33 @@ android {
     }
 
     signingConfigs {
-        getByName("debug") {
-            val devKeystore = file("debug.jks")
-            if (devKeystore.exists()) {
-                storeFile = devKeystore
-                storePassword = "onecore123"
-                keyAlias = "onecore"
-                keyPassword = "onecore123"
-            }
-        }
+        // Debug builds use the standard Android debug key. A checked-in/password-in-source
+        // debug keystore is never used: anyone could sign a matching package with it.
         create("release") {
             val ks = System.getenv("RELEASE_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }?.let { file(it) }
                 ?: file("release.jks")
-            if (ks.exists()) {
-                storeFile = ks
-                storePassword = System.getenv("RELEASE_STORE_PASSWORD")
-                keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: "tuntun"
-                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
-            }
+            storeFile = ks
+            storePassword = System.getenv("RELEASE_STORE_PASSWORD")
+            keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: "tuntun"
+            keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
         }
     }
 
     val hasReleaseKey = System.getenv("RELEASE_KEYSTORE_PATH")?.let { file(it).exists() } ?: file("release.jks").exists()
+    val allowDebugPreview = System.getenv("ALLOW_DEBUG_SIGNED_PREVIEW") == "1"
+
+    // Official builds must use the release key. Only explicit preview builds (Actions on a
+    // non-main branch, with ALLOW_DEBUG_SIGNED_PREVIEW=1) may fall back to the debug key.
+    project.tasks.matching { it.name == "assembleRelease" }.configureEach {
+        doFirst {
+            if (!hasReleaseKey && !allowDebugPreview) {
+                throw org.gradle.api.GradleException(
+                    "Release keystore missing. Set RELEASE_KEYSTORE_PATH or put release.jks in app/. " +
+                        "Debug-signed releases are not allowed."
+                )
+            }
+        }
+    }
 
     buildTypes {
         debug {
@@ -73,7 +74,7 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
-            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

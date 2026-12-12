@@ -12,6 +12,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.time.Instant
 
 data class AppReleaseInfo(
@@ -67,12 +68,60 @@ object OneCoreAppUpdater {
         }
     }.getOrDefault(0L)
 
+    private fun signerDigest(certBytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(certBytes)
+            .joinToString("") { "%02x".format(it) }
+
+    private fun signerDigests(infos: Array<android.content.pm.Signature>?): String? =
+        infos?.firstOrNull()?.let { signerDigest(it.toByteArray()) }
+
+    /** SHA-256 of the installed app's signing certificate (null when it cannot be read). */
+    fun installedSignerDigest(context: Context): String? = runCatching {
+        val info = context.packageManager.getPackageInfo(
+            context.packageName,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
+            },
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners?.let { signerDigests(it) }
+        } else {
+            @Suppress("DEPRECATION") signerDigests(info.signatures)
+        }
+    }.getOrNull()
+
+    /** SHA-256 of an APK's signing certificate; used to reject re-signed "updates". */
+    fun apkSignerDigest(context: Context, file: File): String? = runCatching {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
+        }
+        @Suppress("DEPRECATION")
+        val info = context.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+            ?: return@runCatching null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners?.let { signerDigests(it) }
+        } else {
+            @Suppress("DEPRECATION") signerDigests(info.signatures)
+        }
+    }.getOrNull()
+
+    private fun signerMatches(context: Context, file: File): Boolean {
+        val installed = installedSignerDigest(context) ?: return true
+        val downloaded = apkSignerDigest(context, file) ?: return false
+        return installed == downloaded
+    }
+
     private fun isValidApk(context: Context, file: File): Boolean =
         readApkIdentity(context, file) != null
 
     private fun isExpectedBuild(context: Context, file: File, release: AppReleaseInfo): Boolean {
         val identity = readApkIdentity(context, file) ?: return false
         if (identity.packageName != context.packageName) return false
+        if (!signerMatches(context, file)) return false
         return release.versionCode == null || identity.versionCode >= release.versionCode
     }
 
@@ -94,6 +143,10 @@ object OneCoreAppUpdater {
         val installed = installedVersionCode(context)
         if (identity.versionCode <= installed) {
             return "Already up to date: installed build $installed."
+        }
+        if (!signerMatches(context, apkFile)) {
+            return "This APK is signed with a different certificate than the installed TunTun. " +
+                "Install only builds from the official GitHub release."
         }
         return null
     }
@@ -175,7 +228,7 @@ object OneCoreAppUpdater {
                 connectTimeout = 5000
                 readTimeout = 8000
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "OneCore-Android")
+                setRequestProperty("User-Agent", "TunTun-Android")
             }
             if (conn.responseCode !in 200..299) return@runCatching null
             val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
@@ -256,7 +309,7 @@ object OneCoreAppUpdater {
                 connectTimeout = 10000
                 readTimeout = 30000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "OneCore-Android")
+                setRequestProperty("User-Agent", "TunTun-Android")
                 if (existingBytes > 0L && (release.sizeBytes <= 0L || existingBytes < release.sizeBytes)) {
                     setRequestProperty("Range", "bytes=$existingBytes-")
                 }

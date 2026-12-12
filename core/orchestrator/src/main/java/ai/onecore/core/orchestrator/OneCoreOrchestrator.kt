@@ -179,7 +179,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                     connectTimeout = 15000
                     readTimeout = 45000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "OneCore-Android")
+                    setRequestProperty("User-Agent", "TunTun-Android")
                 }
                 emit(OrchestratorEvent.ImageProgress(48, "Generating image..."))
                 if (conn.responseCode !in 200..299) error("Image server HTTP ${conn.responseCode}")
@@ -237,7 +237,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
             )
             localRes.fold(
                 onSuccess = { outcome ->
-                    // Apple/Meta clean UX: only attach execution steps card when commands/tools actually ran
+                    // Only attach an execution steps card when commands/tools actually ran
                     var finalText = outcome.text
                     val resolvedImage = extractGeneratedImagePath(finalText, bridge)
                     val resolvedFiles = extractGeneratedFilePaths(finalText, bridge)
@@ -1183,7 +1183,7 @@ class OneCoreOrchestrator(
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("Authorization", "Bearer $token")
                 setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("User-Agent", "OneCore-Android")
+                setRequestProperty("User-Agent", "TunTun-Android")
             }
             val payload = JSONObject().put("title", title).put("body", body)
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }

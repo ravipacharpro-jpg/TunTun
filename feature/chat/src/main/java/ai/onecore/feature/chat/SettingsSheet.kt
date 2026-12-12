@@ -429,6 +429,30 @@ fun SettingsSheet(
                         }
                     }
                     PermissionsListSection()
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    var globalContextEnabled by remember { mutableStateOf(DynamicIslandPrefs.isGlobalContextEnabled(context)) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text("Global Context", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Share recent cross-chat topics with agents (OFF by default)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = globalContextEnabled,
+                            onCheckedChange = { enabled ->
+                                globalContextEnabled = enabled
+                                DynamicIslandPrefs.setGlobalContextEnabled(context, enabled)
+                            },
+                        )
+                    }
                 }
 
                 "adb" -> {
@@ -660,32 +684,8 @@ fun SettingsSheet(
                     }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    var globalContextEnabled by remember { mutableStateOf(DynamicIslandPrefs.isGlobalContextEnabled(context)) }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                            Text("Global Context", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            Text(
-                                "Share recent cross-chat topics with agents (OFF by default)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = globalContextEnabled,
-                            onCheckedChange = { enabled ->
-                                globalContextEnabled = enabled
-                                DynamicIslandPrefs.setGlobalContextEnabled(context, enabled)
-                            },
-                        )
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                     Text(
-                        "Dynamic Island Voice Assistant",
+                        "TunTun Assistant",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -703,7 +703,7 @@ fun SettingsSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                            Text("Apple-Style Dynamic Island", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("TunTun Assistant", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
                                 if (hasOverlayPerm) "Global floating voice pill across all apps" else "Tap to grant Display Over Other Apps permission",
                                 style = MaterialTheme.typography.bodySmall,

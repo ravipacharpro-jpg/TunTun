@@ -264,7 +264,7 @@ class ModuleManager(
             connectTimeout = 8000
             readTimeout = 8000
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "OneCore-Android")
+            setRequestProperty("User-Agent", "TunTun-Android")
         }
         if (conn.responseCode !in 200..299) return@runCatching null
         val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
@@ -293,7 +293,7 @@ class ModuleManager(
             connectTimeout = 12000
             readTimeout = 30000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "OneCore-Android")
+            setRequestProperty("User-Agent", "TunTun-Android")
         }
         if (conn.responseCode !in 200..299) return@runCatching false
         val total = conn.contentLengthLong.coerceAtLeast(1L)
@@ -356,7 +356,7 @@ class ModuleManager(
             val conn = (URL("https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 12000
                 readTimeout = 30000
-                setRequestProperty("User-Agent", "OneCore-Android")
+                setRequestProperty("User-Agent", "TunTun-Android")
             }
             if (conn.responseCode !in 200..299) error("Packages HTTP ${conn.responseCode}")
             conn.inputStream.bufferedReader().use { it.readText() }
@@ -658,7 +658,7 @@ class ModuleManager(
                 connectTimeout = 8000
                 readTimeout = 8000
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "OneCore-Android")
+                setRequestProperty("User-Agent", "TunTun-Android")
             }
             if (conn.responseCode in 200..299) {
                 val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })

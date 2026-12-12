@@ -1,4 +1,4 @@
-name: OneCore CI Build
+name: TunTun CI Build
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   android-debug-apk:
-    name: Build OneCore Debug APK
+    name: Build TunTun Debug APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,29 +23,29 @@ jobs:
         with:
           go-version-file: bridge/go.mod
       - uses: gradle/actions/setup-gradle@v4
-      - name: Restore persistent debug keystore
-        env:
-          KEYSTORE_B64: ${{ secrets.ONECORE_DEBUG_KEYSTORE_B64 }}
-        run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > app/debug.jks
-          fi
+      - name: Bridge unit tests
+        working-directory: bridge
+        run: go test ./...
       - name: Restore release keystore
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
         run: |
           if [ -n "$RELEASE_KEYSTORE_B64" ]; then
             echo "$RELEASE_KEYSTORE_B64" | base64 -d > app/release.jks
+          elif [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            echo "::error::RELEASE_KEYSTORE_B64 is not set; refusing to build a debug-signed latest release"
+            exit 1
           else
-            echo "RELEASE_KEYSTORE_B64 not set; falling back to debug signing"
+            echo "::warning::No release key on this repo; preview build will be debug-signed for testing only"
           fi
-      - name: Build OneCore Release APK
+      - name: Build TunTun Release APK
         env:
           STARTIO_APP_ID: ${{ secrets.STARTIO_APP_ID }}
           ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
           ADMOB_NATIVE_UNIT_ID: ${{ secrets.ADMOB_NATIVE_UNIT_ID }}
           ADMOB_BANNER_UNIT_ID: ${{ secrets.ADMOB_BANNER_UNIT_ID }}
-          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 0.2.0-ci-${{ github.run_number }}
+          ALLOW_DEBUG_SIGNED_PREVIEW: ${{ github.ref != 'refs/heads/main' && '1' || '' }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
@@ -53,6 +53,8 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
       - name: Verify APK identity and exec policy
+        env:
+          ALLOW_DEBUG_SIGNED_PREVIEW: ${{ github.ref != 'refs/heads/main' && '1' || '' }}
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt 2>/dev/null | sort -V | tail -1)
@@ -69,11 +71,22 @@ jobs:
             echo "::error::targetSdk must stay 28: Android 10+ blocks exec of binaries in app data, which breaks the OpenCode engine (HTTP 503)"
             exit 1
           fi
-      - name: Upload OneCore APK
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found; cannot verify release signature"
+            exit 1
+          fi
+          CERTS=$("$APKSIGNER" verify --print-certs "$APK" 2>&1)
+          if [ "$ALLOW_DEBUG_SIGNED_PREVIEW" != "1" ] && printf '%s' "$CERTS" | grep -qi 'CN=Android Debug'; then
+            echo "::error::Release APK is debug-signed; refusing to publish"
+            exit 1
+          fi
+          printf '%s\n' "$CERTS" | head -n 5
+      - name: Upload TunTun APK
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: onecore-release-apk
+          name: tuntun-release-apk
           path: app/build/outputs/apk/release/*.apk
           retention-days: 1
       - name: Publish Rolling Latest Release
