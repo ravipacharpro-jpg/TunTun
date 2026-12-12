@@ -102,7 +102,7 @@ jobs:
           else
             gh release create latest "$APK" --repo "$TARGET_REPO" --title "TunTun Latest ($SHORT_SHA)" --notes "$NOTES" --latest
           fi
-      - name: Publish Preview Release (TunTun-AI)
+      - name: Publish Preview Release (TunTun)
         if: github.ref != 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
