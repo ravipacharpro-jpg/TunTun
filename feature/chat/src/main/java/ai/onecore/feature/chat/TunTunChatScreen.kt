@@ -134,6 +134,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
@@ -3621,6 +3622,54 @@ private fun ImageGenerationProgressCard(percent: Int, status: String) {
     }
 }
 
+/** Small animated bot + dots so a running tool batch feels alive instead of static. */
+@Composable
+private fun WorkingBotIndicator() {
+    val transition = rememberInfiniteTransition(label = "working_bot")
+    val glow by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
+        label = "bot_glow",
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f + glow * 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SmartToy,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f + glow * 0.45f),
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        repeat(3) { i ->
+            val dotAlpha by transition.animateFloat(
+                initialValue = 0.2f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(500, delayMillis = i * 160),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "working_dot_$i",
+            )
+            Box(
+                modifier = Modifier
+                    .size(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = dotAlpha)),
+            )
+        }
+    }
+}
+
 /**
  * One parent card for all command/tool cards of a reply. Collapsed by default:
  * tap it to reveal the individual step cards, then tap a step to open its output.
@@ -3646,7 +3695,7 @@ private fun AgentStepsCard(steps: List<AgentStep>, isLive: Boolean = false) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (isLive && anyRunning) {
-                    CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 1.8.dp)
+                    WorkingBotIndicator()
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Terminal,
@@ -3679,6 +3728,17 @@ private fun AgentStepsCard(steps: List<AgentStep>, isLive: Boolean = false) {
                     modifier = Modifier.size(18.dp),
                 )
             }
+            if (isLive && anyRunning) {
+                Spacer(modifier = Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f),
+                )
+            }
             if (expanded) {
                 Spacer(modifier = Modifier.height(8.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -3701,8 +3761,19 @@ private fun AgentStepCard(step: AgentStep, isLive: Boolean = false) {
     var expanded by remember(step.id) { mutableStateOf(false) }
     Surface(
         shape = TunTunTokens.Radii.Card,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = if (step.state == TaskStepState.RUNNING) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f)
+        },
+        border = BorderStroke(
+            1.dp,
+            if (step.state == TaskStepState.RUNNING) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .clickable { expanded = !expanded },
@@ -3713,10 +3784,25 @@ private fun AgentStepCard(step: AgentStep, isLive: Boolean = false) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when (step.state) {
-                    TaskStepState.RUNNING -> CircularProgressIndicator(
-                        modifier = Modifier.size(13.dp),
-                        strokeWidth = 1.8.dp,
-                    )
+                    TaskStepState.RUNNING -> {
+                        val pulse = rememberInfiniteTransition(label = "step_pulse_${step.id}")
+                        val glow by pulse.animateFloat(
+                            initialValue = 0.3f,
+                            targetValue = 1f,
+                            animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
+                            label = "step_glow",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = glow)),
+                        )
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.8.dp,
+                        )
+                    }
                     TaskStepState.FAILED -> Icon(
                         Icons.Rounded.Close,
                         contentDescription = null,
