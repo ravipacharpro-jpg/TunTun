@@ -917,27 +917,29 @@ fun TunTunChatScreen(
         }
     }
 
+    // Pixel-based "near bottom" check. Index-based checks kept following the stream while the
+    // user was already scrolling up inside the last item, which made the list jitter/vibrate.
+    fun chatListNearBottom(thresholdPx: Int = 96): Boolean {
+        val info = listState.layoutInfo
+        val last = info.visibleItemsInfo.lastOrNull() ?: return true
+        val distancePx = (last.offset + last.size) - info.viewportEndOffset
+        return distancePx >= -thresholdPx
+    }
+
     LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty() && !listState.isScrollInProgress) {
-            val info = listState.layoutInfo
-            val total = info.totalItemsCount
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            val nearBottom = total <= 2 || lastVisible >= (total - 3).coerceAtLeast(0)
-            val userJustSent = messages.lastOrNull()?.isUser == true
-            if (total > 0 && (nearBottom || userJustSent)) {
-                listState.animateScrollToItem(total - 1, 100_000)
-            }
+        if (messages.isEmpty() || listState.isScrollInProgress) return@LaunchedEffect
+        val total = listState.layoutInfo.totalItemsCount
+        val userJustSent = messages.lastOrNull()?.isUser == true
+        if (total > 0 && (chatListNearBottom() || userJustSent)) {
+            listState.animateScrollToItem(total - 1, 100_000)
         }
     }
 
     LaunchedEffect(messages.size, displayedStreamText.length / 8, liveSteps.size, isRunning) {
-        if (!isRunning) return@LaunchedEffect
-        val info = listState.layoutInfo
-        val total = info.totalItemsCount
-        if (total == 0) return@LaunchedEffect
-        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-        // Follow the stream only while the user is at/near the bottom, so manual scroll-up wins.
-        if (total <= 2 || lastVisible >= (total - 2).coerceAtLeast(0)) {
+        if (!isRunning || listState.isScrollInProgress) return@LaunchedEffect
+        val total = listState.layoutInfo.totalItemsCount
+        // Follow the stream only while the user is still genuinely at the bottom.
+        if (total > 0 && chatListNearBottom()) {
             listState.scrollToItem(total - 1, 100_000)
         }
     }
@@ -3721,6 +3723,9 @@ private fun AgentStepsCard(steps: List<AgentStep>, isLive: Boolean = false) {
     val anyRunning = steps.any { it.state == TaskStepState.RUNNING }
     val doneCount = steps.count { it.state == TaskStepState.COMPLETED }
     val failedCount = steps.count { it.state == TaskStepState.FAILED }
+    val thoughtCount = steps.count {
+        it.title.contains("think", ignoreCase = true) || it.title.contains("reason", ignoreCase = true)
+    }
     Surface(
         shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -3754,6 +3759,7 @@ private fun AgentStepsCard(steps: List<AgentStep>, isLive: Boolean = false) {
                     Text(
                         text = buildString {
                             append("${steps.size} step${if (steps.size == 1) "" else "s"}")
+                            if (thoughtCount > 0) append(" · $thoughtCount thoughts")
                             if (doneCount > 0) append(" · $doneCount done")
                             if (failedCount > 0) append(" · $failedCount failed")
                         },
@@ -3788,6 +3794,8 @@ private fun AgentStepsCard(steps: List<AgentStep>, isLive: Boolean = false) {
 @Composable
 private fun AgentStepCard(step: AgentStep, isLive: Boolean = false) {
     var expanded by remember(step.id) { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    val stepHaptics = LocalHapticFeedback.current
     Surface(
         shape = TunTunTokens.Radii.Card,
         color = if (step.state == TaskStepState.RUNNING) {
@@ -3885,6 +3893,17 @@ private fun AgentStepCard(step: AgentStep, isLive: Boolean = false) {
                     maxLines = 10,
                     overflow = TextOverflow.Ellipsis,
                 )
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(step.detail))
+                        stepHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    },
+                ) {
+                    Text(
+                        text = "Copy output",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
         }
     }
