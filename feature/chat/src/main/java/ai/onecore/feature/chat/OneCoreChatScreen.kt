@@ -109,6 +109,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -394,6 +395,10 @@ fun OneCoreChatScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val resolvedHistoryRepo = historyRepo ?: remember(context) { ChatHistoryRepository(context.applicationContext) }
+    // Prompt Library: reusable prompts saved on-device, most-used first.
+    val snippetRepo = remember(context) { PromptSnippetRepository(context.applicationContext) }
+    val snippets = remember { mutableStateListOf<PromptSnippet>().apply { addAll(snippetRepo.load()) } }
+    var showSnippetsSheet by remember { mutableStateOf(false) }
     val manifest by vault.manifest.collectAsState()
     val moduleInfos by moduleManager.modules.collectAsState()
     val savedSessions by resolvedHistoryRepo.sessions.collectAsState()
@@ -1836,6 +1841,7 @@ fun OneCoreChatScreen(
                                 composerFocus.requestFocus()
                             }
                         },
+                        onSnippetsClick = { showSnippetsSheet = true },
                         onAttachGallery = {
                             galleryPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
@@ -2735,6 +2741,31 @@ fun OneCoreChatScreen(
             onDismiss = { showUpdateDialog = false },
         )
     }
+
+    if (showSnippetsSheet) {
+        PromptSnippetsSheet(
+            snippets = snippetRepo.sorted(snippets),
+            onDismiss = { showSnippetsSheet = false },
+            onPick = { snippet ->
+                // Frequently used prompts bubble to the top of the library.
+                val idx = snippets.indexOfFirst { it.id == snippet.id }
+                if (idx >= 0) snippets[idx] = snippet.copy(useCount = snippet.useCount + 1)
+                snippetRepo.save(snippets)
+                val text = snippet.body
+                input = TextFieldValue(text = text, selection = TextRange(text.length))
+                showSnippetsSheet = false
+                composerFocus.requestFocus()
+            },
+            onAdd = { title, body ->
+                snippets.add(PromptSnippet("snippet_${System.currentTimeMillis()}", title, body))
+                snippetRepo.save(snippets)
+            },
+            onDelete = { id ->
+                snippets.removeAll { it.id == id }
+                snippetRepo.save(snippets)
+            },
+        )
+    }
 }
 
 @Composable
@@ -2911,6 +2942,7 @@ private fun OneCoreComposer(
     focusRequester: FocusRequester,
     slashSuggestions: List<SlashSuggestion> = emptyList(),
     onSlashPick: (SlashSuggestion) -> Unit = {},
+    onSnippetsClick: () -> Unit,
     onAttachGallery: () -> Unit,
     onAttachFiles: () -> Unit,
     onRemoveAttachment: (String) -> Unit,
@@ -3145,6 +3177,13 @@ private fun OneCoreComposer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                IconButton(onClick = onSnippetsClick, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Rounded.Bookmark,
+                        contentDescription = "Prompt library",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Box {
                     IconButton(
                         onClick = { showAttachMenu = true },
