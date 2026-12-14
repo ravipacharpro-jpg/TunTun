@@ -17,7 +17,7 @@ class TunTunAgentService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_EXIT) {
             runCatching {
-                val home = java.io.File(filesDir, "onecore-home")
+                val home = java.io.File(filesDir, "tuntun-home")
                 val pidFile = java.io.File(home, ".antigem_bridge/bridge.pid")
                 if (pidFile.exists()) {
                     pidFile.readText().trim().toIntOrNull()?.let { android.os.Process.killProcess(it) }

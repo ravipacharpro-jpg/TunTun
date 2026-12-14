@@ -29,7 +29,7 @@
 
 ### Shared Agentic Browser (Obscura)
 - **Headless Rust Engine (`h4ckf0r0day/obscura`):** Installs the native ARM64 stealth binary into TunTun's isolated runtime.
-- **Shared Profile & Cookies:** Persists browser sessions under `files/onecore-home/.obscura` so all agents can share authenticated web sessions without repeated logins.
+- **Shared Profile & Cookies:** Persists browser sessions under `files/tuntun-home/.obscura` so all agents can share authenticated web sessions without repeated logins.
 
 ### Rich Chat, Media & File Actions
 - **Multimodal Attachments:** Dedicated **Gallery** and **Files** pickers with composer thumbnails and inline photo previews.

@@ -36,8 +36,17 @@ class BridgeProcessManager(private val context: Context) {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val homeDir = File(context.filesDir, "onecore-home").apply { mkdirs() }
-    val prefixDir = File(context.filesDir, "onecore-usr").apply { mkdirs() }
+    val homeDir = File(context.filesDir, "tuntun-home").apply {
+        // One-time migration so existing chats/tokens survive the old OneCore-era name.
+        val legacy = File(context.filesDir, "onecore-home")
+        if (!exists() && legacy.exists()) legacy.renameTo(this)
+        mkdirs()
+    }
+    val prefixDir = File(context.filesDir, "tuntun-usr").apply {
+        val legacy = File(context.filesDir, "onecore-usr")
+        if (!exists() && legacy.exists()) legacy.renameTo(this)
+        mkdirs()
+    }
     val glibcDir = prefixDir
     val workspaceDir = File(homeDir, "workspace").apply { mkdirs() }
 
@@ -217,7 +226,7 @@ class BridgeProcessManager(private val context: Context) {
 
     private fun startBridgeProcess() {
         if (process?.isAlive == true) return
-        val bin = File(context.applicationInfo.nativeLibraryDir, "libonecore_bridge.so")
+        val bin = File(context.applicationInfo.nativeLibraryDir, "libtuntun_bridge.so")
         if (!bin.exists()) return
 
         val pb = ProcessBuilder(

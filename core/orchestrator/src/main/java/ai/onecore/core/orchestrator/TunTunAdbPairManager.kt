@@ -137,7 +137,7 @@ object TunTunAdbPairManager {
 
     fun pairWithCode(context: Context, code: String): String {
         val cleanCode = code.trim()
-        val adbBin = File(context.filesDir, "onecore-usr/bin/adb")
+        val adbBin = File(context.filesDir, "tuntun-usr/bin/adb")
         if (!adbBin.exists()) {
             val msg = "Install ADB Tools first from Settings -> Wireless Debugging."
             _status.value = msg
@@ -149,7 +149,7 @@ object TunTunAdbPairManager {
             _status.value = msg
             return msg
         }
-        val homeDir = File(context.filesDir, "onecore-home")
+        val homeDir = File(context.filesDir, "tuntun-home")
         val pairPort = target.substringAfterLast(":")
         val wifiIp = getLocalWifiIpv4()
         val pairCandidates = listOfNotNull(
@@ -197,7 +197,7 @@ object TunTunAdbPairManager {
     }.getOrNull()
 
     private fun runAdb(adbBin: File, homeDir: File, vararg args: String): String {
-        val usrDir = adbBin.parentFile?.parentFile ?: File(homeDir.parentFile, "onecore-usr")
+        val usrDir = adbBin.parentFile?.parentFile ?: File(homeDir.parentFile, "tuntun-usr")
         val tmpDir = File(usrDir, "tmp").apply { mkdirs() }
         return runCatching {
             val pb = ProcessBuilder(listOf(adbBin.absolutePath) + args)

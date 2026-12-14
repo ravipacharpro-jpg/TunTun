@@ -115,7 +115,7 @@ object TunTunDiagnostics {
      * and its recent stdout/stderr lines straight from the bridge.
      */
     private fun openCodeStatus(context: Context): String = runCatching {
-        val tokenFile = File(context.filesDir, "onecore-home/.antigem_bridge/csrf_token.txt")
+        val tokenFile = File(context.filesDir, "tuntun-home/.antigem_bridge/csrf_token.txt")
         val token = if (tokenFile.exists()) tokenFile.readText().trim() else ""
         val conn = (URL("${BridgeProcessManager.BASE_URL}/api/opencode/status").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"

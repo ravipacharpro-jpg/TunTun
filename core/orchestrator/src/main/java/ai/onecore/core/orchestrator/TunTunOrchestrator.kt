@@ -176,7 +176,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                 val encoded = java.net.URLEncoder.encode(cleanPrompt, "UTF-8")
                 val url = "https://image.pollinations.ai/prompt/$encoded?width=768&height=768&nologo=true"
                 val outDir = File(bridge.workspaceDir, "generated").apply { mkdirs() }
-                val outFile = File(outDir, "onecore_img_${System.currentTimeMillis()}.jpg")
+                val outFile = File(outDir, "tuntun_img_${System.currentTimeMillis()}.jpg")
                 val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15000
                     readTimeout = 45000

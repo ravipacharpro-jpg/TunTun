@@ -118,7 +118,7 @@ dependencies {
 
 val buildTunTunBridge by tasks.registering(Exec::class) {
     val bridgeDir = rootProject.file("bridge")
-    val outSo = file("src/main/jniLibs/arm64-v8a/libonecore_bridge.so")
+    val outSo = file("src/main/jniLibs/arm64-v8a/libtuntun_bridge.so")
     inputs.dir(bridgeDir)
     outputs.file(outSo)
     doFirst { outSo.parentFile.mkdirs() }

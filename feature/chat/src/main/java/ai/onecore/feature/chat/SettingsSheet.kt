@@ -1345,7 +1345,7 @@ private fun CloudSyncSection() {
 @Composable
 private fun McpServersSection() {
     val context = LocalContext.current
-    val configFile = remember { File(context.filesDir, "onecore-home/.config/opencode/opencode.json") }
+    val configFile = remember { File(context.filesDir, "tuntun-home/.config/opencode/opencode.json") }
 
     fun loadMcpMap(): LinkedHashMap<String, Pair<String, Boolean>> {
         val out = linkedMapOf<String, Pair<String, Boolean>>()
