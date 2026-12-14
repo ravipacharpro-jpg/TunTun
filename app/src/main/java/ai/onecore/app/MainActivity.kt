@@ -27,8 +27,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.startapp.sdk.adsbase.StartAppAd
-import com.startapp.sdk.adsbase.StartAppSDK
 import com.google.android.gms.ads.MobileAds
 
 class MainActivity : ComponentActivity() {
@@ -36,16 +34,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         TunTunDiagnostics.installCrashHandler(this)
         runCatching {
-            // Explicitly make sure test ads are off; leaving them on keeps the Start.io dashboard at 0.
-            StartAppSDK.setTestAdsEnabled(false)
-            StartAppSDK.init(this, BuildConfig.STARTIO_APP_ID, false)
-            StartAppAd.disableSplash()
-            Log.i("TunTunAds", "Start.io initialized with appId=${BuildConfig.STARTIO_APP_ID}")
-        }.onFailure {
-            Log.e("TunTunAds", "Start.io init failed (appId=${BuildConfig.STARTIO_APP_ID})", it)
-        }
-        runCatching {
-            // AdMob is the primary network; Start.io stays as the fallback.
+            // AdMob is the only ad network. No third-party consent dialog at first launch.
             MobileAds.initialize(this) {
                 Log.i("TunTunAds", "AdMob initialized (appId=${BuildConfig.ADMOB_APP_ID})")
             }

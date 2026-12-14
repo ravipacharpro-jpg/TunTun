@@ -24,9 +24,6 @@ android {
         versionName = (System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.2.0") +
             " ($computedVersionCode)"
         ndk { abiFilters += listOf("arm64-v8a") }
-        val startioAppId = System.getenv("STARTIO_APP_ID")?.takeIf { it.isNotBlank() }
-            ?: "211784580"
-        buildConfigField("String", "STARTIO_APP_ID", "\"$startioAppId\"")
         val admobAppId = System.getenv("ADMOB_APP_ID")?.takeIf { it.isNotBlank() }
             ?: "ca-app-pub-6688713685064102~1369516748"
         val admobNativeUnitId = System.getenv("ADMOB_NATIVE_UNIT_ID")?.takeIf { it.isNotBlank() }
@@ -116,7 +113,6 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.startio.sdk)
     implementation(libs.play.services.ads)
 }
 
