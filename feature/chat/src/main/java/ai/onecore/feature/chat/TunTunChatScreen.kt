@@ -202,6 +202,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
@@ -1760,6 +1762,64 @@ fun TunTunChatScreen(
                 }
             },
             bottomBar = {
+                // Questions open as a full-screen dialog so every option is visible at once.
+                val onQuestionAnswer: (PendingQuestion, Map<String, Any?>) -> Unit = { q, answers ->
+                    questionSending = true
+                    questionError = null
+                    scope.launch {
+                        runCatching { orchestrator.answerQuestion(q, answers) }
+                            .onFailure { questionError = it.message ?: "Could not send the answer" }
+                            .onSuccess {
+                                if (pendingQuestion?.formId == q.formId) pendingQuestion = null
+                                val summary = questionAnswerSummary(q, answers)
+                                if (summary.isNotBlank()) {
+                                    messages.add(ChatMessage(isUser = true, agent = activeAgent, text = summary))
+                                    runCatching {
+                                        resolvedHistoryRepo.saveSession(
+                                            currentSessionId,
+                                            activeAgent,
+                                            messages.toList(),
+                                            customAgentId = activeCustomAgent?.id,
+                                        )
+                                    }
+                                }
+                            }
+                        questionSending = false
+                    }
+                }
+                val onQuestionSkip: (PendingQuestion) -> Unit = { q ->
+                    questionSending = true
+                    questionError = null
+                    scope.launch {
+                        runCatching { orchestrator.cancelQuestion(q) }
+                        if (pendingQuestion?.formId == q.formId) pendingQuestion = null
+                        messages.add(ChatMessage(isUser = true, agent = activeAgent, text = "Skipped the question"))
+                        runCatching {
+                            resolvedHistoryRepo.saveSession(
+                                currentSessionId,
+                                activeAgent,
+                                messages.toList(),
+                                customAgentId = activeCustomAgent?.id,
+                            )
+                        }
+                        questionSending = false
+                    }
+                }
+                if (pendingQuestion != null) {
+                    Dialog(
+                        onDismissRequest = {},
+                        properties = DialogProperties(usePlatformDefaultWidth = false),
+                    ) {
+                        PendingQuestionSlot(
+                            question = pendingQuestion,
+                            isSending = questionSending,
+                            errorText = questionError,
+                            onAnswer = onQuestionAnswer,
+                            onSkip = onQuestionSkip,
+                            fullScreen = true,
+                        )
+                    }
+                }
                 TunTunComposer(
                         value = input,
                         onValueChange = { newVal ->
@@ -1817,57 +1877,6 @@ fun TunTunChatScreen(
                         },
                         onStop = ::stopCurrentGeneration,
                         onSend = ::sendCurrentMessage,
-                        // Keep the question box pinned above the composer. Inside the chat list it
-                        // was pushed down on every streamed token and looked like it was vibrating.
-                        questionContent = {
-                            PendingQuestionSlot(
-                                question = pendingQuestion,
-                                isSending = questionSending,
-                                errorText = questionError,
-                                onAnswer = { q, answers ->
-                                    questionSending = true
-                                    questionError = null
-                                    scope.launch {
-                                        runCatching { orchestrator.answerQuestion(q, answers) }
-                                            .onFailure { questionError = it.message ?: "Could not send the answer" }
-                                            .onSuccess {
-                                                if (pendingQuestion?.formId == q.formId) pendingQuestion = null
-                                                val summary = questionAnswerSummary(q, answers)
-                                                if (summary.isNotBlank()) {
-                                                    messages.add(ChatMessage(isUser = true, agent = activeAgent, text = summary))
-                                                    runCatching {
-                                                        resolvedHistoryRepo.saveSession(
-                                                            currentSessionId,
-                                                            activeAgent,
-                                                            messages.toList(),
-                                                            customAgentId = activeCustomAgent?.id,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        questionSending = false
-                                    }
-                                },
-                                onSkip = { q ->
-                                    questionSending = true
-                                    questionError = null
-                                    scope.launch {
-                                        runCatching { orchestrator.cancelQuestion(q) }
-                                        if (pendingQuestion?.formId == q.formId) pendingQuestion = null
-                                        messages.add(ChatMessage(isUser = true, agent = activeAgent, text = "Skipped the question"))
-                                        runCatching {
-                                            resolvedHistoryRepo.saveSession(
-                                                currentSessionId,
-                                                activeAgent,
-                                                messages.toList(),
-                                                customAgentId = activeCustomAgent?.id,
-                                            )
-                                        }
-                                        questionSending = false
-                                    }
-                                },
-                            )
-                        },
                     )
             },
         ) { padding ->
@@ -2118,11 +2127,11 @@ fun TunTunChatScreen(
                                 )
                             }
                         }
-                        // Live tool/step cards belong under the streaming answer, one card per
-                        // command, in the order OpenCode starts them (AntiGem-style live feed).
-                        if (imageGenProgress == null) {
-                            items(liveSteps.size, key = { sIdx -> "live-step-${liveSteps[sIdx].id}" }) { sIdx ->
-                                AgentStepCard(step = liveSteps[sIdx], isLive = true)
+                        // One collapsed group card holds the live command cards; tapping it
+                        // reveals each command, then tapping a command opens its output.
+                        if (imageGenProgress == null && liveSteps.isNotEmpty()) {
+                            item(key = "live-steps") {
+                                AgentStepsCard(steps = liveSteps.toList(), isLive = true)
                             }
                         }
                         if (queuedPrompts.isNotEmpty()) {
@@ -3401,13 +3410,10 @@ private fun MessageBubble(
                 richOpenCodeMode = msg.agent == AgentKind.OPENCODE,
             )
         }
-        // AntiGem-style execution cards: every command gets its own card directly below
-        // the answer, in the order it ran — no single collapsed box in a fixed position.
+        // One collapsible parent card holds the command cards, like AntiGem's tool group.
         if (!msg.isUser && msg.steps.isNotEmpty()) {
-            msg.steps.forEach { step ->
-                Spacer(modifier = Modifier.height(6.dp))
-                AgentStepCard(step = step)
-            }
+            Spacer(modifier = Modifier.height(6.dp))
+            AgentStepsCard(steps = msg.steps)
         }
         if (!msg.isUser && msg.attachmentPaths.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))
@@ -3569,13 +3575,83 @@ private fun ImageGenerationProgressCard(percent: Int, status: String) {
 }
 
 /**
+ * One parent card for all command/tool cards of a reply. Collapsed by default:
+ * tap it to reveal the individual step cards, then tap a step to open its output.
+ */
+@Composable
+private fun AgentStepsCard(steps: List<AgentStep>, isLive: Boolean = false) {
+    if (steps.isEmpty()) return
+    var expanded by remember { mutableStateOf(false) }
+    val anyRunning = steps.any { it.state == TaskStepState.RUNNING }
+    val doneCount = steps.count { it.state == TaskStepState.COMPLETED }
+    val failedCount = steps.count { it.state == TaskStepState.FAILED }
+    Surface(
+        shape = TunTunTokens.Radii.Card,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded },
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (isLive && anyRunning) {
+                    CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 1.8.dp)
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Terminal,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isLive) "Agent actions · running" else "Agent actions",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = buildString {
+                            append("${steps.size} step${if (steps.size == 1) "" else "s"}")
+                            if (doneCount > 0) append(" · $doneCount done")
+                            if (failedCount > 0) append(" · $failedCount failed")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            if (expanded) {
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    steps.forEach { step -> AgentStepCard(step = step, isLive = isLive) }
+                }
+            }
+        }
+    }
+}
+
+/**
  * One command/tool step as its own card, placed directly under the message.
  * Steps arrive one by one from the orchestrator, so the list grows live and in
  * order — the same behaviour AntiGem uses for agent tool calls.
  */
 @Composable
 private fun AgentStepCard(step: AgentStep, isLive: Boolean = false) {
-    var expanded by remember(step.id) { mutableStateOf(true) }
+    var expanded by remember(step.id) { mutableStateOf(false) }
     Surface(
         shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f),
@@ -5240,6 +5316,7 @@ private fun PendingQuestionSlot(
     errorText: String?,
     onAnswer: (PendingQuestion, Map<String, Any?>) -> Unit,
     onSkip: (PendingQuestion) -> Unit,
+    fullScreen: Boolean = false,
 ) {
     if (question == null) return
     QuestionAnswerCard(
@@ -5248,6 +5325,7 @@ private fun PendingQuestionSlot(
         errorText = errorText,
         onSubmit = { answers -> onAnswer(question, answers) },
         onSkip = { onSkip(question) },
+        fullScreen = fullScreen,
     )
 }
 
@@ -5258,6 +5336,7 @@ private fun QuestionAnswerCard(
     errorText: String?,
     onSubmit: (Map<String, Any?>) -> Unit,
     onSkip: () -> Unit,
+    fullScreen: Boolean = false,
 ) {
     val selections = remember(question.formId) { mutableStateMapOf<String, Any?>() }
     val customTexts = remember(question.formId) { mutableStateMapOf<String, String>() }
@@ -5310,17 +5389,24 @@ private fun QuestionAnswerCard(
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        shape = TunTunTokens.Radii.Card,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+        color = if (fullScreen) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        shape = if (fullScreen) RoundedCornerShape(0.dp) else TunTunTokens.Radii.Card,
+        modifier = if (fullScreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Column(
-            modifier = Modifier
-                .heightIn(max = 380.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(14.dp),
+            modifier = if (fullScreen) {
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(20.dp)
+            } else {
+                Modifier
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp)
+            },
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
