@@ -2167,16 +2167,9 @@ fun TunTunChatScreen(
                                 )
                             }
                         }
-                        // Wait until the reply is actually visible before showing the post-text
-                        // command group. Otherwise it renders right under the user bubble first
-                        // and gets pushed down when the streamed text appears above it.
-                        if (imageGenProgress == null && displayedStreamText.isNotBlank() &&
-                            liveSteps.any { it.phase == 1 }
-                        ) {
-                            item(key = "live-steps-after") {
-                                AgentStepsCard(steps = liveSteps.filter { it.phase == 1 }, isLive = true)
-                            }
-                        }
+                        // Post-text commands are only shown on the finished message, never live.
+                        // Rendering them under the streaming bubble pushed them further down on
+                        // every revealed character — they appeared as one card sliding downward.
                         if (queuedPrompts.isNotEmpty()) {
                             items(queuedPrompts.size, key = { idx -> "queued-$idx-${queuedPrompts[idx].second.hashCode()}" }) { qIdx ->
                                 val (_, qDisplay, _) = queuedPrompts[qIdx]
