@@ -46,6 +46,37 @@ func agyPromptArgs(req agyPromptRequest) []string {
 	return args
 }
 
+const agySignInHint = "Antigravity CLI is not signed in on this device. Open Settings → AI Agents → Google Antigravity → Sign in with Google, then try again."
+
+// cleanAgyPromptError keeps the app's chat clean: agy logs a glog line before google.Init,
+// prints a long OAuth URL, and waits on interactive auth. None of that belongs in a reply.
+func cleanAgyPromptError(stderr, fallback string) string {
+	lower := strings.ToLower(stderr)
+	if strings.Contains(lower, "authentication required") ||
+		strings.Contains(lower, "authentication failed") ||
+		strings.Contains(lower, "authentication timed out") {
+		return agySignInHint
+	}
+	var lines []string
+	for _, line := range strings.Split(stderr, "\n") {
+		l := strings.TrimSpace(line)
+		if l == "" || strings.HasPrefix(l, "ERROR: logging before") ||
+			strings.HasPrefix(l, "warning:") || strings.HasPrefix(l, "https://accounts.google.com/") ||
+			strings.HasPrefix(l, "Or, paste the") || strings.HasPrefix(l, "Waiting for authentication") {
+			continue
+		}
+		lines = append(lines, l)
+	}
+	msg := strings.Join(lines, "\n")
+	if msg == "" {
+		msg = fallback
+	}
+	if len(msg) > 600 {
+		msg = msg[:600] + "…"
+	}
+	return msg
+}
+
 // AgyPromptHandler answers POST /api/agy/prompt.
 func (h *Handler) AgyPromptHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -69,6 +100,15 @@ func (h *Handler) AgyPromptHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A missing/stale token makes `agy --print` open an interactive OAuth flow and wait
+	// 60s, then dumps a long URL into chat. Check the same token file the accounts
+	// endpoint uses and fail fast with an actionable message instead.
+	token, tokenErr := readAgyTokenFile(h.agyLiveTokenPath())
+	if tokenErr != nil || agyTokenIdentity(token) == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]interface{}{"success": false, "error": agySignInHint})
+		return
+	}
+
 	// Print mode is a one-shot turn; give it up to ten minutes, as the app's
 	// HTTP client does. Never run through a shell: the prompt is a plain arg.
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
@@ -83,11 +123,10 @@ func (h *Handler) AgyPromptHandler(w http.ResponseWriter, r *http.Request) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr // agy logs noise to stderr before google.Init; keep it out of the reply
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		writeJSON(w, http.StatusBadGateway, map[string]interface{}{"success": false, "error": msg})
+		writeJSON(w, http.StatusBadGateway, map[string]interface{}{
+			"success": false,
+			"error":   cleanAgyPromptError(stderr.String(), err.Error()),
+		})
 		return
 	}
 	output := strings.TrimSpace(stdout.String())
