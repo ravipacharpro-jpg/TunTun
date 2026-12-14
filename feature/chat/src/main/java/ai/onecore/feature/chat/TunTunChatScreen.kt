@@ -2116,6 +2116,13 @@ fun TunTunChatScreen(
                                 }
                             }
                         }
+                        // Live command cards stay ABOVE the streaming answer, so they never
+                        // jump from above the reply to below it when text starts arriving.
+                        if (imageGenProgress == null && liveSteps.isNotEmpty()) {
+                            item(key = "live-steps") {
+                                AgentStepsCard(steps = liveSteps.toList(), isLive = true)
+                            }
+                        }
                         if (displayedStreamText.isNotBlank()) {
                             item(key = "streaming-bubble") {
                                 MessageBubble(
@@ -2125,13 +2132,6 @@ fun TunTunChatScreen(
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     },
                                 )
-                            }
-                        }
-                        // One collapsed group card holds the live command cards; tapping it
-                        // reveals each command, then tapping a command opens its output.
-                        if (imageGenProgress == null && liveSteps.isNotEmpty()) {
-                            item(key = "live-steps") {
-                                AgentStepsCard(steps = liveSteps.toList(), isLive = true)
                             }
                         }
                         if (queuedPrompts.isNotEmpty()) {
@@ -3318,6 +3318,12 @@ private fun MessageBubble(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (msg.isUser) Alignment.End else Alignment.Start,
     ) {
+        // Tool/command cards stay ABOVE the answer they produced, like AntiGem:
+        // they never jump from above the reply to below it when the text streams in.
+        if (!msg.isUser && msg.steps.isNotEmpty()) {
+            AgentStepsCard(steps = msg.steps)
+            Spacer(modifier = Modifier.height(6.dp))
+        }
         if (msg.isUser) {
             Surface(
                 onClick = { showUserActions = !showUserActions },
@@ -3409,11 +3415,6 @@ private fun MessageBubble(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
                 richOpenCodeMode = msg.agent == AgentKind.OPENCODE,
             )
-        }
-        // One collapsible parent card holds the command cards, like AntiGem's tool group.
-        if (!msg.isUser && msg.steps.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            AgentStepsCard(steps = msg.steps)
         }
         if (!msg.isUser && msg.attachmentPaths.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))
