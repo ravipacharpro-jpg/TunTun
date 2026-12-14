@@ -134,7 +134,6 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
@@ -182,6 +181,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -3615,40 +3617,85 @@ private fun ImageGenerationProgressCard(percent: Int, status: String) {
     }
 }
 
-/** Small animated bot + dots so a running tool batch feels alive instead of static. */
+/** A tiny hand-drawn robot that blinks and bobs while tools are running. */
 @Composable
 private fun WorkingBotIndicator() {
     val transition = rememberInfiniteTransition(label = "working_bot")
-    val glow by transition.animateFloat(
-        initialValue = 0.25f,
+    val blink by transition.animateFloat(
+        initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(
+            animation = tween(1300, delayMillis = 700),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "bot_blink",
+    )
+    val bob by transition.animateFloat(
+        initialValue = -1.5f,
+        targetValue = 1.5f,
+        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+        label = "bot_bob",
+    )
+    val glow by transition.animateFloat(
+        initialValue = 0.10f,
+        targetValue = 0.35f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
         label = "bot_glow",
     )
+    val primary = MaterialTheme.colorScheme.primary
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f + glow * 0.18f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.SmartToy,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f + glow * 0.45f),
-                modifier = Modifier.size(15.dp),
+        Canvas(modifier = Modifier.size(28.dp)) {
+            val s = size.minDimension
+            val cx = s / 2f
+            val cy = s / 2f + bob
+            drawCircle(color = primary.copy(alpha = glow), radius = s * 0.48f, center = Offset(cx, cy))
+            drawLine(
+                color = primary,
+                start = Offset(cx, cy - s * 0.30f),
+                end = Offset(cx, cy - s * 0.43f),
+                strokeWidth = s * 0.04f,
+            )
+            drawCircle(color = primary, radius = s * 0.05f, center = Offset(cx, cy - s * 0.45f))
+            drawRoundRect(
+                color = primary.copy(alpha = 0.18f),
+                topLeft = Offset(s * 0.14f, cy - s * 0.30f),
+                size = Size(s * 0.72f, s * 0.60f),
+                cornerRadius = CornerRadius(s * 0.20f),
+            )
+            val eyeHeight = s * 0.055f * (1f - blink * 0.85f)
+            drawRoundRect(
+                color = primary,
+                topLeft = Offset(s * 0.31f, cy - s * 0.07f),
+                size = Size(s * 0.10f, eyeHeight),
+                cornerRadius = CornerRadius(s * 0.03f),
+            )
+            drawRoundRect(
+                color = primary,
+                topLeft = Offset(s * 0.59f, cy - s * 0.07f),
+                size = Size(s * 0.10f, eyeHeight),
+                cornerRadius = CornerRadius(s * 0.03f),
+            )
+            drawLine(
+                color = primary,
+                start = Offset(s * 0.40f, cy + s * 0.10f),
+                end = Offset(s * 0.60f, cy + s * 0.10f),
+                strokeWidth = s * 0.045f,
             )
         }
+        Text(
+            text = "Working",
+            style = MaterialTheme.typography.labelSmall,
+            color = primary,
+        )
         repeat(3) { i ->
             val dotAlpha by transition.animateFloat(
                 initialValue = 0.2f,
                 targetValue = 1f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(500, delayMillis = i * 160),
+                    animation = tween(450, delayMillis = i * 150),
                     repeatMode = RepeatMode.Reverse,
                 ),
                 label = "working_dot_$i",
@@ -3657,7 +3704,7 @@ private fun WorkingBotIndicator() {
                 modifier = Modifier
                     .size(4.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = dotAlpha)),
+                    .background(primary.copy(alpha = dotAlpha)),
             )
         }
     }
@@ -3719,17 +3766,6 @@ private fun AgentStepsCard(steps: List<AgentStep>, isLive: Boolean = false) {
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
-                )
-            }
-            if (isLive && anyRunning) {
-                Spacer(modifier = Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp)),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f),
                 )
             }
             if (expanded) {
