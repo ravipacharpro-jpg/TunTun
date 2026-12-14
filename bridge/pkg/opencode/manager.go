@@ -339,6 +339,28 @@ func (m *Manager) Ensure(ctx context.Context) error {
 	}
 }
 
+// gitCredentialEnv returns git config overrides that let https GitHub remotes authenticate with
+// the token the app placed on the bridge process environment. Android git cannot run shell-style
+// credential helpers here, so rewrite github.com URLs to carry the token instead. The token stays
+// in the shell environment; nothing secret is written to disk or to the repo's .git/config.
+func gitCredentialEnv() []string {
+	tok := ""
+	for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			tok = v
+			break
+		}
+	}
+	if tok == "" {
+		return nil
+	}
+	return []string{
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=url.https://x-access-token:" + tok + "@github.com/.insteadOf",
+		"GIT_CONFIG_VALUE_0=https://github.com/",
+	}
+}
+
 func (m *Manager) start() error {
 	bin, err := m.ResolveBinary()
 	if err != nil {
@@ -366,6 +388,10 @@ func (m *Manager) start() error {
 		"OPENCODE_CONFIG="+m.configPath(),
 		"OPENCODE_DISABLE_AUTOUPDATE=1",
 	)
+	// git does not read GITHUB_TOKEN on its own. The app puts the vault token on the bridge
+	// environment; give every OpenCode shell a credential helper backed by that variable so an
+	// agent can push without a plaintext token in config or a terminal prompt.
+	cmd.Env = append(cmd.Env, gitCredentialEnv()...)
 	procgroup.Setup(cmd)
 	out, err := cmd.StdoutPipe()
 	if err != nil {

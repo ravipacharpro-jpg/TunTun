@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -196,5 +197,23 @@ func TestDefaultModelIsFree(t *testing.T) {
 	}
 	if cfg.Model != "opencode/hy4-flash-free" {
 		t.Fatalf("default model = %q, want a free one", cfg.Model)
+	}
+}
+
+func TestGitCredentialEnv(t *testing.T) {
+	os.Unsetenv("GITHUB_TOKEN")
+	os.Unsetenv("GH_TOKEN")
+	os.Unsetenv("GITHUB_PERSONAL_ACCESS_TOKEN")
+	if got := gitCredentialEnv(); len(got) != 0 {
+		t.Fatalf("no token should add no git config: %v", got)
+	}
+	t.Setenv("GITHUB_TOKEN", "secret-value")
+	got := gitCredentialEnv()
+	if len(got) != 3 || got[0] != "GIT_CONFIG_COUNT=1" {
+		t.Fatalf("unexpected git config env: %v", got)
+	}
+	if !strings.HasPrefix(got[1], "GIT_CONFIG_KEY_0=url.https://x-access-token:secret-value@github.com/") ||
+		got[2] != "GIT_CONFIG_VALUE_0=https://github.com/" {
+		t.Fatalf("github URL rewrite missing: %v", got[1:])
 	}
 }
