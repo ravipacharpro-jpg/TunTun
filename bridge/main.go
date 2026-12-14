@@ -584,6 +584,7 @@ func main() {
 	mux.HandleFunc("/api/agy/cli/install", h.AgyCliInstallHandler)
 	mux.HandleFunc("/api/agy/cli/update", h.AgyCliUpdateHandler)
 	mux.HandleFunc("/api/agy/hub/diag", h.AgyHubDiagHandler)
+	mux.HandleFunc("/api/agy/prompt", h.AgyPromptHandler)
 	// browser access to agy's own web UI through a cookie-guarded proxy (pkg/hub/webproxy.go)
 	mux.Handle("/api/agy/web", agyWeb)
 	mux.Handle("/api/agy/web/", agyWeb)

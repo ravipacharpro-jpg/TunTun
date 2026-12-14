@@ -288,14 +288,52 @@ class AntigravityAdapter(private val bridge: BridgeProcessManager? = null) : Age
             return@flow
         }
         emit(OrchestratorEvent.StepUpdate(step2.copy(state = TaskStepState.COMPLETED, detail = "AGY Hub ready")))
-        emit(
-            OrchestratorEvent.Completed(
-                ChatMessage(
-                    isUser = false,
-                    agent = kind,
-                    text = "Antigravity Hub is active (`$accountEmail`). Use OpenCode or send cascade tasks via Hub port ${BridgeProcessManager.HUB_PORT}.",
-                )
-            )
+
+        // Run the user's real prompt. The old version returned a canned "hub active" line here
+        // and never forwarded `prompt` to agy — that was the source of the repeated stub reply.
+        val step3 = AgentStep(title = "Running agy prompt", detail = prompt.take(160), state = TaskStepState.RUNNING)
+        emit(OrchestratorEvent.StepUpdate(step3))
+
+        val runOutcome = runCatching {
+            val conn = (URL("${BridgeProcessManager.BASE_URL}/api/agy/prompt").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 600_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                b.applyAuth(this)
+            }
+            val payload = JSONObject()
+                .put("prompt", prompt)
+                .put("mode", if (agentMode == "plan") "plan" else "auto")
+            selectedModel?.modelId?.takeIf { it.isNotBlank() }?.let { payload.put("model", it) }
+            reasoningLevel.lowercase()
+                .takeIf { it in setOf("low", "medium", "high", "xhigh", "max") }
+                ?.let { payload.put("effort", it) }
+            existingSessionId?.takeIf { it.isNotBlank() }?.let { payload.put("conversation", it) }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val res = runCatching { JSONObject(body) }.getOrElse {
+                error("AGY returned an invalid response (HTTP $code)")
+            }
+            if (!res.optBoolean("success", false)) {
+                error(res.optString("error").takeIf { it.isNotBlank() } ?: "AGY prompt failed (HTTP $code)")
+            }
+            res.optString("output").trim().ifBlank { error("AGY returned an empty answer") }
+        }
+
+        runOutcome.fold(
+            onSuccess = { text ->
+                emit(OrchestratorEvent.ContentDelta(text))
+                emit(OrchestratorEvent.StepUpdate(step3.copy(state = TaskStepState.COMPLETED, detail = "Turn completed")))
+                emit(OrchestratorEvent.Completed(ChatMessage(isUser = false, agent = kind, text = text)))
+            },
+            onFailure = { err ->
+                emit(OrchestratorEvent.StepUpdate(step3.copy(state = TaskStepState.FAILED, detail = err.message ?: "AGY error")))
+                emit(OrchestratorEvent.Completed(ChatMessage(isUser = false, agent = kind, text = "Antigravity error: ${err.message}")))
+            },
         )
     }.flowOn(Dispatchers.IO)
 }
