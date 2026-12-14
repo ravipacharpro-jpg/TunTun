@@ -1652,7 +1652,7 @@ private fun AiAgentsSection(
     )
 
     AgentIntegrationCard(
-        icon = Icons.Rounded.Language,
+        icon = Icons.Rounded.DeveloperMode,
         title = "Shizuku (ADB without Wi-Fi)",
         subtitle = "For devices without Wi-Fi. Enable Shizuku once via USB/root, then shell-level ADB works without pairing.",
         statusText = when {
