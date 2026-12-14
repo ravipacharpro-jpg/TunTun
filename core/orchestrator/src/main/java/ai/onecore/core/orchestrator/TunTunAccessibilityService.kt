@@ -10,7 +10,7 @@ import java.lang.ref.WeakReference
  * Optional AccessibilityService that lets the Dynamic Island Voice Assistant
  * read screen text and perform navigation actions (Back, Home, Quick Settings, Tap by text).
  */
-class OneCoreAccessibilityService : AccessibilityService() {
+class TunTunAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -34,7 +34,7 @@ class OneCoreAccessibilityService : AccessibilityService() {
 
     companion object {
         @Volatile
-        private var instanceRef: WeakReference<OneCoreAccessibilityService>? = null
+        private var instanceRef: WeakReference<TunTunAccessibilityService>? = null
 
         fun isEnabled(): Boolean = instanceRef?.get() != null
 

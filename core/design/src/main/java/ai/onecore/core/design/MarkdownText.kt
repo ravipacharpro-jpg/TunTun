@@ -3,11 +3,18 @@ package ai.onecore.core.design
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,7 +49,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
@@ -55,6 +65,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 
 private val HEADING_REGEX = Regex("^(#{1,6})\\s+(.+)$")
@@ -72,34 +83,101 @@ private val RICH_INLINE_REGEX = Regex(
         "__(.+?)__|" +
         "~~(.+?)~~|" +
         "`([^`]+)`|" +
-        "\\[([^\\]]+)]\\((https?://[^)\\s]+)\\)|" +
+        "\\[([^\\]]+)]\\(([^)\\s]+)\\)|" +
         "(?<![\\w*])\\*([^\\s*][^*]*?[^\\s*]|[^\\s*])\\*(?![\\w*])|" +
         "(?<![\\w])_([^_]+)_(?![\\w])",
 )
 
+/** AntiGem wraps app/system context in tags; keep it as a styled block, never raw text. */
+private val CONTEXT_BLOCK_REGEX = Regex(
+    "<(antigem-expansion|system-reminder|skill_content)\\b([^>]*)>([\\s\\S]*?)</\\1>",
+    setOf(RegexOption.IGNORE_CASE),
+)
+private const val CONTEXT_TOKEN_PREFIX = "\u0000onecorectx"
+private val CONTEXT_TOKEN_REGEX = Regex("\u0000onecorectx(\\d+)\u0000")
+private val COMMAND_ATTR_REGEX = Regex("command=\"([^\"]*)\"")
+private val IMAGE_LINE_REGEX = Regex("^!\\[([^\\]]*)]\\(([^)\\s]+)\\)\\s*$")
+
 sealed interface MarkdownBlock {
     data class TextBlock(val text: String) : MarkdownBlock
     data class CodeBlock(val language: String, val code: String) : MarkdownBlock
+
+    /** An <antigem-expansion> / <system-reminder> / <skill_content> block from the agent. */
+    data class ContextBlock(val label: String, val body: String) : MarkdownBlock
+
+    /** A fenced ```antigem-memory block — shown as a saved-memory chip. */
+    data class MemoryBlock(val body: String) : MarkdownBlock
+
+    /** A fenced ```html_app block — shown as an inline mini web page. */
+    data class HtmlAppBlock(val html: String) : MarkdownBlock
+
+    /** An inline ![caption](/abs/path.png) image. */
+    data class ImageBlock(val caption: String, val path: String) : MarkdownBlock
 }
 
 fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
-    if (!raw.contains("```")) return listOf(MarkdownBlock.TextBlock(raw))
+    val contexts = mutableListOf<MarkdownBlock.ContextBlock>()
+    val work = CONTEXT_BLOCK_REGEX.replace(raw) { m ->
+        val kind = m.groupValues[1].lowercase()
+        val attrs = m.groupValues[2]
+        val body = m.groupValues[3].trim()
+        val command = COMMAND_ATTR_REGEX.find(attrs)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val baseLabel = when (kind) {
+            "system-reminder" -> "System reminder"
+            "skill_content" -> "Skill"
+            else -> "App context"
+        }
+        val label = if (kind == "antigem-expansion" && command.isNotBlank()) "$baseLabel · $command" else baseLabel
+        contexts.add(MarkdownBlock.ContextBlock(label, body))
+        "$CONTEXT_TOKEN_PREFIX${contexts.lastIndex}\u0000"
+    }
+
     val out = mutableListOf<MarkdownBlock>()
-    val lines = raw.lines()
+    val lines = work.lines()
     val buf = StringBuilder()
     var inCode = false
     var lang = ""
 
+    fun flushText() {
+        if (buf.isNotBlank()) {
+            out.add(MarkdownBlock.TextBlock(buf.toString().trimEnd()))
+            buf.setLength(0)
+        }
+    }
+
     for (line in lines) {
         val trimmed = line.trimStart()
+        val ctxMatch = CONTEXT_TOKEN_REGEX.matchEntire(trimmed.trim())
+        if (ctxMatch != null) {
+            flushText()
+            ctxMatch.groupValues[1].toIntOrNull()?.let { idx ->
+                contexts.getOrNull(idx)?.let { out.add(it) }
+            }
+            continue
+        }
+        val imageMatch = IMAGE_LINE_REGEX.matchEntire(trimmed.trim())
+        if (!inCode && imageMatch != null) {
+            flushText()
+            out.add(
+                MarkdownBlock.ImageBlock(
+                    caption = imageMatch.groupValues[1].trim(),
+                    path = imageMatch.groupValues[2].trim(),
+                )
+            )
+            continue
+        }
         if (trimmed.startsWith("```")) {
             if (!inCode) {
-                if (buf.isNotBlank()) out.add(MarkdownBlock.TextBlock(buf.toString().trimEnd()))
-                buf.setLength(0)
-                lang = trimmed.removePrefix("```").trim()
+                flushText()
+                lang = trimmed.removePrefix("```").trim().lowercase()
                 inCode = true
             } else {
-                out.add(MarkdownBlock.CodeBlock(lang, buf.toString().trimEnd()))
+                val content = buf.toString().trimEnd()
+                when (lang) {
+                    "html_app", "html" -> out.add(MarkdownBlock.HtmlAppBlock(content))
+                    "antigem-memory", "memory" -> out.add(MarkdownBlock.MemoryBlock(content))
+                    else -> out.add(MarkdownBlock.CodeBlock(lang, content))
+                }
                 buf.setLength(0)
                 lang = ""
                 inCode = false
@@ -110,14 +188,22 @@ fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
         }
     }
     if (buf.isNotEmpty()) {
-        if (inCode) out.add(MarkdownBlock.CodeBlock(lang, buf.toString().trimEnd()))
-        else out.add(MarkdownBlock.TextBlock(buf.toString().trimEnd()))
+        if (inCode) {
+            val content = buf.toString().trimEnd()
+            when (lang) {
+                "html_app", "html" -> out.add(MarkdownBlock.HtmlAppBlock(content))
+                "antigem-memory", "memory" -> out.add(MarkdownBlock.MemoryBlock(content))
+                else -> out.add(MarkdownBlock.CodeBlock(lang, content))
+            }
+        } else {
+            out.add(MarkdownBlock.TextBlock(buf.toString().trimEnd()))
+        }
     }
     return out
 }
 
 @Composable
-fun OneCoreMarkdownText(
+fun TunTunMarkdownText(
     markdown: String,
     textColor: Color,
     modifier: Modifier = Modifier,
@@ -153,6 +239,18 @@ fun OneCoreMarkdownText(
                 }
                 is MarkdownBlock.CodeBlock -> {
                     CodeSnippetCard(language = block.language, code = block.code)
+                }
+                is MarkdownBlock.ContextBlock -> {
+                    AntiGemContextCard(block = block, textColor = textColor)
+                }
+                is MarkdownBlock.MemoryBlock -> {
+                    MemoryChipCard(body = block.body)
+                }
+                is MarkdownBlock.HtmlAppBlock -> {
+                    HtmlAppCard(html = block.html)
+                }
+                is MarkdownBlock.ImageBlock -> {
+                    InlineImageCard(caption = block.caption, path = block.path)
                 }
             }
         }
@@ -250,7 +348,7 @@ private fun OpenCodeRichTextBlock(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(OneCoreTokens.Colors.Mint.copy(alpha = 0.08f), RoundedCornerShape(6.dp))
+                        .background(TunTunTokens.Colors.Mint.copy(alpha = 0.08f), RoundedCornerShape(6.dp))
                         .padding(vertical = 6.dp, horizontal = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
@@ -266,7 +364,7 @@ private fun OpenCodeRichTextBlock(
                                 modifier = Modifier
                                     .width(3.dp)
                                     .fillMaxHeight()
-                                    .background(OneCoreTokens.Colors.Mint, RoundedCornerShape(2.dp)),
+                                    .background(TunTunTokens.Colors.Mint, RoundedCornerShape(2.dp)),
                             )
                             Text(
                                 text = formatInlineMarkdown(quoteText, textColor.copy(alpha = 0.9f), rich = true, onFileClick = onFileClick),
@@ -307,7 +405,7 @@ private fun OpenCodeRichTextBlock(
                             tableRows.forEachIndexed { rIdx, row ->
                                 Row(
                                     modifier = Modifier
-                                        .background(if (rIdx == 0) OneCoreTokens.Colors.Mint.copy(alpha = 0.12f) else Color.Transparent)
+                                        .background(if (rIdx == 0) TunTunTokens.Colors.Mint.copy(alpha = 0.12f) else Color.Transparent)
                                         .padding(horizontal = 10.dp, vertical = 7.dp),
                                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                                 ) {
@@ -352,9 +450,9 @@ private fun OpenCodeRichTextBlock(
                             modifier = Modifier
                                 .size(16.dp)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(if (checked) OneCoreTokens.Colors.Mint else Color.Transparent)
+                                .background(if (checked) TunTunTokens.Colors.Mint else Color.Transparent)
                                 .border(
-                                    BorderStroke(1.dp, if (checked) OneCoreTokens.Colors.Mint else OneCoreTokens.Colors.TextMutedDark),
+                                    BorderStroke(1.dp, if (checked) TunTunTokens.Colors.Mint else TunTunTokens.Colors.TextMutedDark),
                                     RoundedCornerShape(4.dp),
                                 ),
                             contentAlignment = Alignment.Center,
@@ -385,7 +483,7 @@ private fun OpenCodeRichTextBlock(
                         Text(
                             text = dot,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = OneCoreTokens.Colors.Mint,
+                            color = TunTunTokens.Colors.Mint,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
@@ -412,7 +510,7 @@ private fun OpenCodeRichTextBlock(
                     Text(
                         text = num,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = OneCoreTokens.Colors.Mint,
+                        color = TunTunTokens.Colors.Mint,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
@@ -491,7 +589,22 @@ private fun formatInlineMarkdown(
                 bold != null -> tokens.add(InlineToken(m.range.first, m.range.last + 1, bold, bold = true))
                 strike != null -> tokens.add(InlineToken(m.range.first, m.range.last + 1, strike, strike = true))
                 code != null -> tokens.add(InlineToken(m.range.first, m.range.last + 1, code, code = true))
-                linkText != null && linkUrl != null -> tokens.add(InlineToken(m.range.first, m.range.last + 1, linkText, linkUrl = linkUrl))
+                linkText != null && linkUrl != null -> {
+                    val raw = linkUrl.trim()
+                    val isLocalPath = raw.startsWith("/") || raw.startsWith("~") || raw.startsWith("file://")
+                    tokens.add(
+                        if (isLocalPath) {
+                            InlineToken(
+                                m.range.first,
+                                m.range.last + 1,
+                                linkText,
+                                filePath = raw.removePrefix("file://"),
+                            )
+                        } else {
+                            InlineToken(m.range.first, m.range.last + 1, linkText, linkUrl = raw)
+                        }
+                    )
+                }
                 italic != null -> tokens.add(InlineToken(m.range.first, m.range.last + 1, italic, italic = true))
             }
         }
@@ -518,9 +631,9 @@ private fun formatInlineMarkdown(
                 else -> null
             },
             color = when {
-                token.code -> OneCoreTokens.Colors.Mint
+                token.code -> TunTunTokens.Colors.Mint
                 token.strike -> baseColor.copy(alpha = 0.65f)
-                token.linkUrl != null || token.filePath != null -> OneCoreTokens.Colors.Mint
+                token.linkUrl != null || token.filePath != null -> TunTunTokens.Colors.Mint
                 else -> baseColor
             },
         )
@@ -593,7 +706,7 @@ private fun DetailsBlockCard(summary: String, body: String, textColor: Color) {
             }
             if (expanded) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                OneCoreMarkdownText(
+                TunTunMarkdownText(
                     markdown = body,
                     textColor = textColor,
                     modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -687,7 +800,7 @@ private fun CodeSnippetCard(language: String, code: String) {
     }
 
     Surface(
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = Color(0xFF0D0F13),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
@@ -704,7 +817,7 @@ private fun CodeSnippetCard(language: String, code: String) {
                     text = language.ifBlank { "code" },
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace,
-                    color = OneCoreTokens.Colors.TextMutedDark,
+                    color = TunTunTokens.Colors.TextMutedDark,
                 )
                 IconButton(
                     onClick = {
@@ -718,7 +831,7 @@ private fun CodeSnippetCard(language: String, code: String) {
                     Icon(
                         imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                         contentDescription = "Copy",
-                        tint = if (copied) OneCoreTokens.Colors.Mint else OneCoreTokens.Colors.TextMutedDark,
+                        tint = if (copied) TunTunTokens.Colors.Mint else TunTunTokens.Colors.TextMutedDark,
                         modifier = Modifier.size(15.dp),
                     )
                 }
@@ -735,6 +848,192 @@ private fun CodeSnippetCard(language: String, code: String) {
                     .horizontalScroll(rememberScrollState())
                     .padding(12.dp),
             )
+        }
+    }
+}
+
+/** AntiGem-style app/system context block: compact header, expand for the full text. */
+@Composable
+private fun AntiGemContextCard(
+    block: MarkdownBlock.ContextBlock,
+    textColor: Color,
+) {
+    var expanded by remember(block.body) { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = block.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (expanded) "Hide" else "Show",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(animationSpec = TunTunTokens.Motion.snappySpring()),
+                exit = shrinkVertically(animationSpec = TunTunTokens.Motion.snappySpring()),
+            ) {
+                TunTunMarkdownText(
+                    markdown = block.body,
+                    textColor = textColor,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    richOpenCodeMode = true,
+                )
+            }
+        }
+    }
+}
+
+/** AntiGem's "Saved to memory" chip. */
+@Composable
+private fun MemoryChipCard(body: String) {
+    val summary = body.lineSequence()
+        .map { it.trim().trim('-', '*', ' ') }
+        .firstOrNull { it.isNotBlank() }
+        ?.take(160)
+        ?: "Saved to memory"
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = TunTunTokens.Colors.Mint.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, TunTunTokens.Colors.Mint.copy(alpha = 0.35f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = TunTunTokens.Colors.Mint,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = "Saved to memory · $summary",
+                style = MaterialTheme.typography.labelSmall,
+                color = TunTunTokens.Colors.Mint,
+                maxLines = 2,
+            )
+        }
+    }
+}
+
+/** Inline mini web page for an ```html_app block, like AntiGem's html_app cards. */
+@Composable
+private fun HtmlAppCard(html: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = Color(0xFF0D0F13),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Text(
+                text = "HTML app",
+                style = MaterialTheme.typography.labelSmall,
+                color = TunTunTokens.Colors.TextMutedDark,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.loadWithOverviewMode = true
+                        settings.useWideViewPort = true
+                        webViewClient = WebViewClient()
+                        loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(300.dp),
+            )
+        }
+    }
+}
+
+/** Inline ![caption](/abs/path) image with a tap-to-copy path row. */
+@Composable
+private fun InlineImageCard(caption: String, path: String) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val bitmap = remember(path) {
+        runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+    }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = caption.ifBlank { "Generated image" },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                )
+            } else {
+                Text(
+                    text = "Image unavailable: $path",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TunTunTokens.Colors.TextMutedDark,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        runCatching {
+                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cb?.setPrimaryClip(ClipData.newPlainText("Image path", path))
+                        }
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        android.widget.Toast.makeText(context, "Path copied", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = caption.ifBlank { path },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = "Copy path",
+                    tint = TunTunTokens.Colors.Mint,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
         }
     }
 }

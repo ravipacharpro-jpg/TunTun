@@ -1,6 +1,6 @@
 package ai.onecore.core.vault
 
-import ai.onecore.core.design.OneCoreTokens
+import ai.onecore.core.design.TunTunTokens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -108,7 +108,7 @@ fun GitHubSignInSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = OneCoreTokens.Radii.SheetTop,
+        shape = TunTunTokens.Radii.SheetTop,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -119,7 +119,7 @@ fun GitHubSignInSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), shape = OneCoreTokens.Radii.Card) {
+                Surface(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), shape = TunTunTokens.Radii.Card) {
                     Icon(Icons.Rounded.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(10.dp).size(20.dp))
                 }
                 Column {
@@ -134,7 +134,7 @@ fun GitHubSignInSheet(
 
             deviceCode?.let { dc ->
                 Surface(
-                    shape = OneCoreTokens.Radii.Card,
+                    shape = TunTunTokens.Radii.Card,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
@@ -154,7 +154,7 @@ fun GitHubSignInSheet(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { copyAndOpenBrowser(dc) },
-                                shape = OneCoreTokens.Radii.Pill,
+                                shape = TunTunTokens.Radii.Pill,
                             ) {
                                 Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.size(6.dp))
@@ -181,7 +181,7 @@ fun GitHubSignInSheet(
                 Button(
                     onClick = { startDeviceFlow() },
                     enabled = !loading,
-                    shape = OneCoreTokens.Radii.Pill,
+                    shape = TunTunTokens.Radii.Pill,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -191,7 +191,7 @@ fun GitHubSignInSheet(
                 OutlinedButton(
                     onClick = onFallbackManualToken,
                     enabled = !loading,
-                    shape = OneCoreTokens.Radii.Pill,
+                    shape = TunTunTokens.Radii.Pill,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(18.dp))

@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
-object OneCoreAdbPairManager {
+object TunTunAdbPairManager {
     private const val CHANNEL_ID = "onecore_adb_pair"
     private const val NOTIF_ID = 4109
     const val ACTION_SUBMIT_CODE = "ai.onecore.app.ACTION_ADB_PAIR_CODE"
@@ -104,7 +104,7 @@ object OneCoreAdbPairManager {
         val remoteInput = RemoteInput.Builder(KEY_PAIR_CODE)
             .setLabel("6-digit pairing code")
             .build()
-        val replyIntent = Intent(context, OneCoreAdbPairReceiver::class.java).apply {
+        val replyIntent = Intent(context, TunTunAdbPairReceiver::class.java).apply {
             action = ACTION_SUBMIT_CODE
         }
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -217,16 +217,16 @@ object OneCoreAdbPairManager {
     }
 }
 
-class OneCoreAdbPairReceiver : BroadcastReceiver() {
+class TunTunAdbPairReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != OneCoreAdbPairManager.ACTION_SUBMIT_CODE) return
+        if (intent.action != TunTunAdbPairManager.ACTION_SUBMIT_CODE) return
         val results = RemoteInput.getResultsFromIntent(intent) ?: return
-        val code = results.getCharSequence(OneCoreAdbPairManager.KEY_PAIR_CODE)?.toString()?.trim().orEmpty()
+        val code = results.getCharSequence(TunTunAdbPairManager.KEY_PAIR_CODE)?.toString()?.trim().orEmpty()
         if (code.isBlank()) return
         val pendingResult = goAsync()
         Thread {
             try {
-                OneCoreAdbPairManager.pairWithCode(context.applicationContext, code)
+                TunTunAdbPairManager.pairWithCode(context.applicationContext, code)
             } finally {
                 pendingResult.finish()
             }

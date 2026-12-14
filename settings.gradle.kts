@@ -13,7 +13,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "OneCore"
+rootProject.name = "TunTun"
 include(":app")
 include(":core:design")
 include(":core:vault")

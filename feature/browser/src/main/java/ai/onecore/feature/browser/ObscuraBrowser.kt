@@ -1,6 +1,6 @@
 package ai.onecore.feature.browser
 
-import ai.onecore.core.design.OneCoreTokens
+import ai.onecore.core.design.TunTunTokens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -64,7 +64,7 @@ object ObscuraBrowserEngine {
                 connectTimeout = 5000
                 readTimeout = 5000
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "OneCore-Obscura/1.0")
+                setRequestProperty("User-Agent", "TunTun-Obscura/1.0")
             }
             val code = conn.responseCode
             val body = conn.inputStream.bufferedReader().use { it.readText().take(8192) }
@@ -91,7 +91,7 @@ fun ObscuraBrowserSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = OneCoreTokens.Radii.SheetTop,
+        shape = TunTunTokens.Radii.SheetTop,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -115,7 +115,7 @@ fun ObscuraBrowserSheet(
                 onValueChange = { urlInput = it },
                 placeholder = { Text("https://...") },
                 singleLine = true,
-                shape = OneCoreTokens.Radii.Card,
+                shape = TunTunTokens.Radii.Card,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -128,7 +128,7 @@ fun ObscuraBrowserSheet(
                     }
                 },
                 enabled = !loading && urlInput.isNotBlank(),
-                shape = OneCoreTokens.Radii.Pill,
+                shape = TunTunTokens.Radii.Pill,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(if (loading) "Inspecting..." else "Inspect with Obscura")
@@ -136,7 +136,7 @@ fun ObscuraBrowserSheet(
 
             lastResult?.let { res ->
                 Surface(
-                    shape = OneCoreTokens.Radii.Card,
+                    shape = TunTunTokens.Radii.Card,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {

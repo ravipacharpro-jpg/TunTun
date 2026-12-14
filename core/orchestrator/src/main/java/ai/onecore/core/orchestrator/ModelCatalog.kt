@@ -117,7 +117,7 @@ object BridgeCatalog {
         }
         list.sortedWith(compareByDescending<ModelOption> { it.isFree }.thenBy { it.displayName })
     }.onFailure {
-        android.util.Log.w("OneCoreModel", "queryOpenCodeModelsOnce failed: ${it.javaClass.simpleName}: ${it.message}")
+        android.util.Log.w("TunTunModel", "queryOpenCodeModelsOnce failed: ${it.javaClass.simpleName}: ${it.message}")
     }.getOrDefault(emptyList())
 
     suspend fun fetchOpenCodeIntegrations(bridge: BridgeProcessManager): List<OpenCodeIntegration> = withContext(Dispatchers.IO) {

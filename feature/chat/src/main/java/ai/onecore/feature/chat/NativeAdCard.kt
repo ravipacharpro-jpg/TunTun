@@ -1,6 +1,6 @@
 package ai.onecore.feature.chat
 
-import ai.onecore.core.design.OneCoreTokens
+import ai.onecore.core.design.TunTunTokens
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
@@ -143,19 +143,19 @@ internal fun NativeAdCard(
                         .forNativeAd { native ->
                             adMobNative?.destroy()
                             adMobNative = native
-                            android.util.Log.i("OneCoreAds", "AdMob native filled: ${native.headline}")
+                            android.util.Log.i("TunTunAds", "AdMob native filled: ${native.headline}")
                             if (cont.isActive) cont.resume(true)
                         }
                         .withAdListener(object : AdListener() {
                             override fun onAdFailedToLoad(error: LoadAdError) {
-                                android.util.Log.w("OneCoreAds", "AdMob native NO FILL: ${error.message} -> Start.io")
+                                android.util.Log.w("TunTunAds", "AdMob native NO FILL: ${error.message} -> Start.io")
                                 if (cont.isActive) cont.resume(false)
                             }
                         })
                         .build()
                     loader.loadAd(AdRequest.Builder().build())
                 }.onFailure {
-                    android.util.Log.e("OneCoreAds", "AdMob native request failed", it)
+                    android.util.Log.e("TunTunAds", "AdMob native request failed", it)
                     if (cont.isActive) cont.resume(false)
                 }
             }
@@ -178,21 +178,21 @@ internal fun NativeAdCard(
                             loadedAd?.unregisterView()
                             loadedAd = first
                             useBannerFallback = false
-                            android.util.Log.i("OneCoreAds", "Native ad filled: ${first.title}")
+                            android.util.Log.i("TunTunAds", "Native ad filled: ${first.title}")
                         } else {
-                            android.util.Log.w("OneCoreAds", "Native callback with no ads (NO FILL), trying banner")
+                            android.util.Log.w("TunTunAds", "Native callback with no ads (NO FILL), trying banner")
                             useBannerFallback = true
                         }
                     }
 
                     override fun onFailedToReceiveAd(ad: Ad?) {
-                        android.util.Log.w("OneCoreAds", "Native NO FILL: ${ad?.errorMessage}")
+                        android.util.Log.w("TunTunAds", "Native NO FILL: ${ad?.errorMessage}")
                         useBannerFallback = true
                     }
                 },
             )
         }.onFailure {
-            android.util.Log.e("OneCoreAds", "Native load request failed", it)
+            android.util.Log.e("TunTunAds", "Native load request failed", it)
             useBannerFallback = true
         }
     }
@@ -261,7 +261,7 @@ internal fun NativeAdCard(
                 }
             }
         },
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
@@ -355,7 +355,7 @@ internal fun NativeAdCard(
                                     )
                                 }
                                 Surface(
-                                    shape = OneCoreTokens.Radii.Pill,
+                                    shape = TunTunTokens.Radii.Pill,
                                     color = primaryColor,
                                 ) {
                                     Text(
@@ -391,21 +391,21 @@ internal fun NativeAdCard(
                                                     override fun onAdLoaded() {
                                                         bannerReady = true
                                                         bannerFailed = false
-                                                        android.util.Log.i("OneCoreAds", "AdMob banner filled")
+                                                        android.util.Log.i("TunTunAds", "AdMob banner filled")
                                                     }
 
                                                     override fun onAdFailedToLoad(error: LoadAdError) {
-                                                        android.util.Log.w("OneCoreAds", "AdMob banner NO FILL: ${error.message} -> Start.io")
+                                                        android.util.Log.w("TunTunAds", "AdMob banner NO FILL: ${error.message} -> Start.io")
                                                         bannerReady = false
                                                         bannerSource = 1
                                                     }
 
                                                     override fun onAdImpression() {
-                                                        android.util.Log.i("OneCoreAds", "AdMob banner impression recorded")
+                                                        android.util.Log.i("TunTunAds", "AdMob banner impression recorded")
                                                     }
 
                                                     override fun onAdClicked() {
-                                                        android.util.Log.i("OneCoreAds", "AdMob banner click recorded")
+                                                        android.util.Log.i("TunTunAds", "AdMob banner click recorded")
                                                     }
                                                 }
                                                 loadAd(AdRequest.Builder().build())
@@ -430,21 +430,21 @@ internal fun NativeAdCard(
                                                     override fun onReceiveAd(view: View?) {
                                                         bannerReady = true
                                                         bannerFailed = false
-                                                        android.util.Log.i("OneCoreAds", "Start.io banner filled")
+                                                        android.util.Log.i("TunTunAds", "Start.io banner filled")
                                                     }
 
                                                     override fun onFailedToReceiveAd(view: View?) {
-                                                        android.util.Log.w("OneCoreAds", "Start.io banner NO FILL (showing suggested card)")
+                                                        android.util.Log.w("TunTunAds", "Start.io banner NO FILL (showing suggested card)")
                                                         bannerReady = false
                                                         bannerFailed = true
                                                     }
 
                                                     override fun onImpression(view: View?) {
-                                                        android.util.Log.i("OneCoreAds", "Start.io banner impression recorded")
+                                                        android.util.Log.i("TunTunAds", "Start.io banner impression recorded")
                                                     }
 
                                                     override fun onClick(view: View?) {
-                                                        android.util.Log.i("OneCoreAds", "Start.io banner click recorded")
+                                                        android.util.Log.i("TunTunAds", "Start.io banner click recorded")
                                                     }
                                                 },
                                             )

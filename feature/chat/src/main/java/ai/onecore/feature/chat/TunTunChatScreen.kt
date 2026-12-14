@@ -1,8 +1,8 @@
 package ai.onecore.feature.chat
 
 import ai.onecore.core.design.ModuleInstallAction
-import ai.onecore.core.design.OneCoreMarkdownText
-import ai.onecore.core.design.OneCoreTokens
+import ai.onecore.core.design.TunTunMarkdownText
+import ai.onecore.core.design.TunTunTokens
 import ai.onecore.core.orchestrator.AgentKind
 import ai.onecore.core.orchestrator.AgentStep
 import ai.onecore.core.orchestrator.AppReleaseInfo
@@ -19,9 +19,9 @@ import ai.onecore.core.orchestrator.ManagedModuleInfo
 import ai.onecore.core.orchestrator.ModelOption
 import ai.onecore.core.orchestrator.ModuleInstallState
 import ai.onecore.core.orchestrator.ModuleManager
-import ai.onecore.core.orchestrator.OneCoreAgentService
-import ai.onecore.core.orchestrator.OneCoreAppUpdater
-import ai.onecore.core.orchestrator.OneCoreOrchestrator
+import ai.onecore.core.orchestrator.TunTunAgentService
+import ai.onecore.core.orchestrator.TunTunAppUpdater
+import ai.onecore.core.orchestrator.TunTunOrchestrator
 import ai.onecore.core.orchestrator.OpenCodeCommand
 import ai.onecore.core.orchestrator.OpenCodeIntegration
 import ai.onecore.core.orchestrator.OrchestratorEvent
@@ -380,14 +380,14 @@ private fun parseSlashInput(text: String): Pair<String, String>? {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OneCoreChatScreen(
+fun TunTunChatScreen(
     vault: VaultRepository,
     bridge: BridgeProcessManager,
     moduleManager: ModuleManager,
     historyRepo: ChatHistoryRepository? = null,
     admobNativeUnitId: String = "",
     admobBannerUnitId: String = "",
-    orchestrator: OneCoreOrchestrator = remember(bridge) { OneCoreOrchestrator(bridge) },
+    orchestrator: TunTunOrchestrator = remember(bridge) { TunTunOrchestrator(bridge) },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -516,9 +516,9 @@ fun OneCoreChatScreen(
     }
 
     LaunchedEffect(Unit) {
-        val rel = OneCoreAppUpdater.checkForUpdate(context)
+        val rel = TunTunAppUpdater.checkForUpdate(context)
         if (rel != null) {
-            val cached = withContext(Dispatchers.IO) { OneCoreAppUpdater.getCachedApk(context, rel) }
+            val cached = withContext(Dispatchers.IO) { TunTunAppUpdater.getCachedApk(context, rel) }
             pendingAppUpdate = rel
             cachedUpdateApk = cached
             val dismissedAt = uiPrefs.getLong("dismissed_update_at", 0L)
@@ -536,7 +536,7 @@ fun OneCoreChatScreen(
             if (event == Lifecycle.Event.ON_RESUME && rel != null) {
                 currentScope.launch {
                     val installedAt = withContext(Dispatchers.IO) {
-                        OneCoreAppUpdater.getInstalledUpdateTimeMs(context)
+                        TunTunAppUpdater.getInstalledUpdateTimeMs(context)
                     }
                     if (rel.publishedAtMs <= installedAt + 60_000L) {
                         pendingAppUpdate = null
@@ -544,7 +544,7 @@ fun OneCoreChatScreen(
                         showUpdateDialog = false
                     } else {
                         cachedUpdateApk = withContext(Dispatchers.IO) {
-                            OneCoreAppUpdater.getCachedApk(context, rel)
+                            TunTunAppUpdater.getCachedApk(context, rel)
                         }
                     }
                 }
@@ -1078,7 +1078,7 @@ fun OneCoreChatScreen(
         isRunning = true
         val sessionIdForRun = currentSessionId
         activeRunJob = scope.launch {
-            OneCoreAgentService.start(context, "${selectedModel?.displayName ?: "OpenCode"} · ${agentMode.replaceFirstChar { it.uppercase() }}")
+            TunTunAgentService.start(context, "${selectedModel?.displayName ?: "OpenCode"} · ${agentMode.replaceFirstChar { it.uppercase() }}")
             try {
                 resolvedHistoryRepo.saveSession(sessionIdForRun, activeAgent, messages.toList(), customAgentId = activeCustomAgent?.id)
                 val recalled = resolvedHistoryRepo.findRelevantSnippets(promptToAgent, excludeSessionId = sessionIdForRun)
@@ -1178,7 +1178,7 @@ fun OneCoreChatScreen(
                         ?: "The connection dropped before the reply finished. Tap Retry to send it again."
                 }
             } finally {
-                OneCoreAgentService.start(context, "OpenCode Workspace active")
+                TunTunAgentService.start(context, "OpenCode Workspace active")
                 liveSteps.clear()
                 isRunning = false
                 imageGenProgress = null
@@ -1267,9 +1267,9 @@ fun OneCoreChatScreen(
                 if (isOnline) "OpenCode bridge: online" else "OpenCode bridge: offline"
             )
             "opencode.update" -> scope.launch {
-                val rel = OneCoreAppUpdater.checkForUpdate(context)
+                val rel = TunTunAppUpdater.checkForUpdate(context)
                 if (rel != null) {
-                    val cached = withContext(Dispatchers.IO) { OneCoreAppUpdater.getCachedApk(context, rel) }
+                    val cached = withContext(Dispatchers.IO) { TunTunAppUpdater.getCachedApk(context, rel) }
                     pendingAppUpdate = rel
                     cachedUpdateApk = cached
                     showUpdateDialog = true
@@ -1422,7 +1422,7 @@ fun OneCoreChatScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Surface(
-                            shape = OneCoreTokens.Radii.Pill,
+                            shape = TunTunTokens.Radii.Pill,
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                             modifier = Modifier.size(40.dp),
                         ) {
@@ -1639,7 +1639,7 @@ fun OneCoreChatScreen(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 Column {
-                    OneCoreTopBar(
+                    TunTunTopBar(
                         activeAgent = activeAgent,
                         activeCustomAgent = activeCustomAgent,
                         selectedModel = selectedModel,
@@ -1703,7 +1703,7 @@ fun OneCoreChatScreen(
                                     ) {
                                         showUpdateDialog = true
                                     } else {
-                                        val error = OneCoreAppUpdater.launchInstall(context, readyFile)
+                                        val error = TunTunAppUpdater.launchInstall(context, readyFile)
                                         if (error != null) {
                                             showToast(error)
                                         }
@@ -1714,7 +1714,7 @@ fun OneCoreChatScreen(
                             },
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                            shape = OneCoreTokens.Radii.Card,
+                            shape = TunTunTokens.Radii.Card,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1739,7 +1739,7 @@ fun OneCoreChatScreen(
                                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                                 )
                                 Surface(
-                                    shape = OneCoreTokens.Radii.Pill,
+                                    shape = TunTunTokens.Radii.Pill,
                                     color = MaterialTheme.colorScheme.primary,
                                 ) {
                                     Text(
@@ -1760,7 +1760,7 @@ fun OneCoreChatScreen(
                 }
             },
             bottomBar = {
-                OneCoreComposer(
+                TunTunComposer(
                         value = input,
                         onValueChange = { newVal ->
                             val deltaLen = newVal.text.length - input.text.length
@@ -1817,57 +1817,6 @@ fun OneCoreChatScreen(
                         },
                         onStop = ::stopCurrentGeneration,
                         onSend = ::sendCurrentMessage,
-                        questionContent = {
-                            PendingQuestionSlot(
-                                question = pendingQuestion,
-                                isSending = questionSending,
-                                errorText = questionError,
-                                onAnswer = { q, answers ->
-                                    questionSending = true
-                                    questionError = null
-                                    scope.launch {
-                                        runCatching { orchestrator.answerQuestion(q, answers) }
-                                            .onFailure { questionError = it.message ?: "Could not send the answer" }
-                                            .onSuccess {
-                                                if (pendingQuestion?.formId == q.formId) pendingQuestion = null
-                                                // Answering used to make the card disappear without a trace even though
-                                                // OpenCode received the choice, so keep it visible in the chat history.
-                                                val summary = questionAnswerSummary(q, answers)
-                                                if (summary.isNotBlank()) {
-                                                    messages.add(ChatMessage(isUser = true, agent = activeAgent, text = summary))
-                                                    runCatching {
-                                                        resolvedHistoryRepo.saveSession(
-                                                            currentSessionId,
-                                                            activeAgent,
-                                                            messages.toList(),
-                                                            customAgentId = activeCustomAgent?.id,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        questionSending = false
-                                    }
-                                },
-                                onSkip = { q ->
-                                    questionSending = true
-                                    questionError = null
-                                    scope.launch {
-                                        runCatching { orchestrator.cancelQuestion(q) }
-                                        if (pendingQuestion?.formId == q.formId) pendingQuestion = null
-                                        messages.add(ChatMessage(isUser = true, agent = activeAgent, text = "Skipped the question"))
-                                        runCatching {
-                                            resolvedHistoryRepo.saveSession(
-                                                currentSessionId,
-                                                activeAgent,
-                                                messages.toList(),
-                                                customAgentId = activeCustomAgent?.id,
-                                            )
-                                        }
-                                        questionSending = false
-                                    }
-                                },
-                            )
-                        },
                     )
             },
         ) { padding ->
@@ -1962,6 +1911,49 @@ fun OneCoreChatScreen(
                         Box(modifier = Modifier.fillMaxSize()) {
                         val recentUserIndices = remember(messages.size) {
                             messages.indices.filter { messages[it].isUser }.takeLast(3).toSet()
+                        }
+                        // Question answers live in the chat stream, like AntiGem's inline question cards.
+                        val onQuestionAnswer: (PendingQuestion, Map<String, Any?>) -> Unit = { q, answers ->
+                            questionSending = true
+                            questionError = null
+                            scope.launch {
+                                runCatching { orchestrator.answerQuestion(q, answers) }
+                                    .onFailure { questionError = it.message ?: "Could not send the answer" }
+                                    .onSuccess {
+                                        if (pendingQuestion?.formId == q.formId) pendingQuestion = null
+                                        val summary = questionAnswerSummary(q, answers)
+                                        if (summary.isNotBlank()) {
+                                            messages.add(ChatMessage(isUser = true, agent = activeAgent, text = summary))
+                                            runCatching {
+                                                resolvedHistoryRepo.saveSession(
+                                                    currentSessionId,
+                                                    activeAgent,
+                                                    messages.toList(),
+                                                    customAgentId = activeCustomAgent?.id,
+                                                )
+                                            }
+                                        }
+                                    }
+                                questionSending = false
+                            }
+                        }
+                        val onQuestionSkip: (PendingQuestion) -> Unit = { q ->
+                            questionSending = true
+                            questionError = null
+                            scope.launch {
+                                runCatching { orchestrator.cancelQuestion(q) }
+                                if (pendingQuestion?.formId == q.formId) pendingQuestion = null
+                                messages.add(ChatMessage(isUser = true, agent = activeAgent, text = "Skipped the question"))
+                                runCatching {
+                                    resolvedHistoryRepo.saveSession(
+                                        currentSessionId,
+                                        activeAgent,
+                                        messages.toList(),
+                                        customAgentId = activeCustomAgent?.id,
+                                    )
+                                }
+                                questionSending = false
+                            }
                         }
                         LazyColumn(
                             state = listState,
@@ -2087,21 +2079,21 @@ fun OneCoreChatScreen(
                                         modifier = Modifier
                                             .fillMaxWidth(0.92f)
                                             .height(11.dp)
-                                            .clip(OneCoreTokens.Radii.Pill)
+                                            .clip(TunTunTokens.Radii.Pill)
                                             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = shimmerAlpha)),
                                     )
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth(0.76f)
                                             .height(11.dp)
-                                            .clip(OneCoreTokens.Radii.Pill)
+                                            .clip(TunTunTokens.Radii.Pill)
                                             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = shimmerAlpha)),
                                     )
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth(0.52f)
                                             .height(11.dp)
-                                            .clip(OneCoreTokens.Radii.Pill)
+                                            .clip(TunTunTokens.Radii.Pill)
                                             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = shimmerAlpha)),
                                     )
                                 }
@@ -2118,10 +2110,23 @@ fun OneCoreChatScreen(
                                 )
                             }
                         }
-                        // Live tool/step card belongs under the streaming answer, not above it.
-                        if (imageGenProgress == null && liveSteps.isNotEmpty()) {
-                            item(key = "live-steps") {
-                                ManusTaskTimelineCard(steps = liveSteps.toList(), initiallyExpanded = false, isLive = true)
+                        // Live tool/step cards belong under the streaming answer, one card per
+                        // command, in the order OpenCode starts them (AntiGem-style live feed).
+                        if (imageGenProgress == null) {
+                            items(liveSteps.size, key = { sIdx -> "live-step-${liveSteps[sIdx].id}" }) { sIdx ->
+                                AgentStepCard(step = liveSteps[sIdx], isLive = true)
+                            }
+                        }
+                        // AntiGem shows question forms inline, right after the agent's message.
+                        if (pendingQuestion != null) {
+                            item(key = "question-${pendingQuestion!!.formId}") {
+                                PendingQuestionSlot(
+                                    question = pendingQuestion,
+                                    isSending = questionSending,
+                                    errorText = questionError,
+                                    onAnswer = onQuestionAnswer,
+                                    onSkip = onQuestionSkip,
+                                )
                             }
                         }
                         if (queuedPrompts.isNotEmpty()) {
@@ -2132,7 +2137,7 @@ fun OneCoreChatScreen(
                                     horizontalArrangement = Arrangement.End,
                                 ) {
                                     Surface(
-                                        shape = OneCoreTokens.Radii.Card,
+                                        shape = TunTunTokens.Radii.Card,
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                         modifier = Modifier.widthIn(max = 280.dp),
@@ -2212,7 +2217,7 @@ fun OneCoreChatScreen(
                                         }
                                     }
                                 },
-                                shape = OneCoreTokens.Radii.Pill,
+                                shape = TunTunTokens.Radii.Pill,
                                 color = MaterialTheme.colorScheme.surface,
                                 tonalElevation = 4.dp,
                                 shadowElevation = 6.dp,
@@ -2335,9 +2340,9 @@ fun OneCoreChatScreen(
             },
             onCheckAppUpdate = {
                 scope.launch {
-                    val rel = OneCoreAppUpdater.checkForUpdate(context)
+                    val rel = TunTunAppUpdater.checkForUpdate(context)
                     if (rel != null) {
-                        val cached = withContext(Dispatchers.IO) { OneCoreAppUpdater.getCachedApk(context, rel) }
+                        val cached = withContext(Dispatchers.IO) { TunTunAppUpdater.getCachedApk(context, rel) }
                         showSettingsSheet = false
                         pendingAppUpdate = rel
                         cachedUpdateApk = cached
@@ -2477,7 +2482,7 @@ fun OneCoreChatScreen(
                 s.agent == activeAgent && s.customAgentId == null
             }
         }
-        OneCoreControlSheet(
+        TunTunControlSheet(
             activeAgent = activeAgent,
             activeCustomAgent = activeCustomAgent,
             selectedModel = selectedModel,
@@ -2696,7 +2701,7 @@ fun OneCoreChatScreen(
 }
 
 @Composable
-private fun OneCoreTopBar(
+private fun TunTunTopBar(
     activeAgent: AgentKind,
     activeCustomAgent: CustomAgentProfile? = null,
     selectedModel: ModelOption?,
@@ -2724,7 +2729,7 @@ private fun OneCoreTopBar(
                 }
                 Surface(
                     onClick = onOpenModels,
-                    shape = OneCoreTokens.Radii.Pill,
+                    shape = TunTunTokens.Radii.Pill,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
@@ -2777,7 +2782,7 @@ private fun OneCoreTopBar(
                         val warn = pct >= 80
                         Surface(
                             onClick = onContextClick,
-                            shape = OneCoreTokens.Radii.Pill,
+                            shape = TunTunTokens.Radii.Pill,
                             color = if (warn) MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
                             else MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(
@@ -2798,7 +2803,7 @@ private fun OneCoreTopBar(
                 }
                 if (!isOnline) {
                     Surface(
-                        shape = OneCoreTokens.Radii.Pill,
+                        shape = TunTunTokens.Radii.Pill,
                         color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
                         modifier = Modifier.padding(end = 6.dp),
                     ) {
@@ -2813,7 +2818,7 @@ private fun OneCoreTopBar(
                 if (activeCustomAgent != null) {
                     Surface(
                         onClick = onOpenCustomLogin,
-                        shape = OneCoreTokens.Radii.Pill,
+                        shape = TunTunTokens.Radii.Pill,
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
@@ -2833,7 +2838,7 @@ private fun OneCoreTopBar(
                 } else if (!activeAgent.supportsLocalBridgeOAuth()) {
                     Surface(
                         onClick = onToggleAgentMode,
-                        shape = OneCoreTokens.Radii.Pill,
+                        shape = TunTunTokens.Radii.Pill,
                         color = if (agentMode == "plan") MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(1.dp, if (agentMode == "plan") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                     ) {
@@ -2856,7 +2861,7 @@ private fun OneCoreTopBar(
 }
 
 @Composable
-private fun OneCoreComposer(
+private fun TunTunComposer(
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
     isRunning: Boolean,
@@ -2930,11 +2935,11 @@ private fun OneCoreComposer(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clip(OneCoreTokens.Radii.Card),
+                                            .clip(TunTunTokens.Radii.Card),
                                     )
                                 } else {
                                     Surface(
-                                        shape = OneCoreTokens.Radii.Card,
+                                        shape = TunTunTokens.Radii.Card,
                                         color = MaterialTheme.colorScheme.surfaceVariant,
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
@@ -2945,7 +2950,7 @@ private fun OneCoreComposer(
                                 }
                                 Surface(
                                     onClick = { onRemoveAttachment(f.localPath) },
-                                    shape = OneCoreTokens.Radii.Pill,
+                                    shape = TunTunTokens.Radii.Pill,
                                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -2964,7 +2969,7 @@ private fun OneCoreComposer(
                             }
                         } else {
                             Surface(
-                                shape = OneCoreTokens.Radii.Pill,
+                                shape = TunTunTokens.Radii.Pill,
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             ) {
@@ -2995,7 +3000,7 @@ private fun OneCoreComposer(
             }
             if (slashSuggestions.isNotEmpty()) {
                 Surface(
-                    shape = OneCoreTokens.Radii.Card,
+                    shape = TunTunTokens.Radii.Card,
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                     tonalElevation = 6.dp,
@@ -3032,7 +3037,7 @@ private fun OneCoreComposer(
                             slashSuggestions.forEach { suggestion ->
                                 Surface(
                                     onClick = { onSlashPick(suggestion) },
-                                    shape = OneCoreTokens.Radii.Card,
+                                    shape = TunTunTokens.Radii.Card,
                                     color = Color.Transparent,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -3044,7 +3049,7 @@ private fun OneCoreComposer(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         Surface(
-                                            shape = OneCoreTokens.Radii.Card,
+                                            shape = TunTunTokens.Radii.Card,
                                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                                             modifier = Modifier.size(34.dp),
                                         ) {
@@ -3073,7 +3078,7 @@ private fun OneCoreComposer(
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier
-                                                        .clip(OneCoreTokens.Radii.Pill)
+                                                        .clip(TunTunTokens.Radii.Pill)
                                                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                                                         .padding(horizontal = 6.dp, vertical = 1.dp),
                                                 )
@@ -3151,7 +3156,7 @@ private fun OneCoreComposer(
                     maxLines = 4,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { if (enabled) onSend() }),
-                    shape = OneCoreTokens.Radii.Input,
+                    shape = TunTunTokens.Radii.Input,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
@@ -3200,7 +3205,7 @@ private fun OneCoreComposer(
                 Surface(
                     onClick = if (showStop) onStop else onSend,
                     enabled = showStop || enabled,
-                    shape = OneCoreTokens.Radii.Pill,
+                    shape = TunTunTokens.Radii.Pill,
                     color = when {
                         showStop -> MaterialTheme.colorScheme.error.copy(alpha = 0.18f)
                         enabled -> MaterialTheme.colorScheme.primary
@@ -3233,7 +3238,7 @@ private fun RunErrorCard(
     onDismiss: () -> Unit,
 ) {
     Surface(
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.error.copy(alpha = 0.10f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth(),
@@ -3261,7 +3266,7 @@ private fun RunErrorCard(
             if (canRetry) {
                 Surface(
                     onClick = onRetry,
-                    shape = OneCoreTokens.Radii.Pill,
+                    shape = TunTunTokens.Radii.Pill,
                     color = MaterialTheme.colorScheme.error,
                 ) {
                     Text(
@@ -3333,7 +3338,7 @@ private fun MessageBubble(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = 220.dp)
-                                .clip(OneCoreTokens.Radii.Card),
+                                .clip(TunTunTokens.Radii.Card),
                         )
                         if (msg.text.isNotBlank()) {
                             Text(
@@ -3378,11 +3383,11 @@ private fun MessageBubble(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 260.dp)
-                            .clip(OneCoreTokens.Radii.Card),
+                            .clip(TunTunTokens.Radii.Card),
                     )
                 }
                 if (msg.text.isNotBlank()) {
-                    OneCoreMarkdownText(
+                    TunTunMarkdownText(
                         markdown = msg.text,
                         textColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
@@ -3393,17 +3398,20 @@ private fun MessageBubble(
         } else {
             // Messages are always shown in full: the old "Show more / Show less" row was
             // confusing and hid the end of long answers under a card.
-            OneCoreMarkdownText(
+            TunTunMarkdownText(
                 markdown = msg.text,
                 textColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
                 richOpenCodeMode = msg.agent == AgentKind.OPENCODE,
             )
         }
-        // AntiGem-style execution card: commands/steps belong BELOW the answer, not above it.
+        // AntiGem-style execution cards: every command gets its own card directly below
+        // the answer, in the order it ran — no single collapsed box in a fixed position.
         if (!msg.isUser && msg.steps.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            ManusTaskTimelineCard(steps = msg.steps, initiallyExpanded = false)
+            msg.steps.forEach { step ->
+                Spacer(modifier = Modifier.height(6.dp))
+                AgentStepCard(step = step)
+            }
         }
         if (!msg.isUser && msg.attachmentPaths.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))
@@ -3518,7 +3526,7 @@ private fun ImageGenerationProgressCard(percent: Int, status: String) {
         label = "shimmer_alpha",
     )
     Surface(
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = shimmerAlpha)),
         modifier = Modifier.widthIn(max = 300.dp).fillMaxWidth(),
@@ -3528,7 +3536,7 @@ private fun ImageGenerationProgressCard(percent: Int, status: String) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(140.dp)
-                    .clip(OneCoreTokens.Radii.Card)
+                    .clip(TunTunTokens.Radii.Card)
                     .background(
                         Brush.linearGradient(
                             colors = listOf(
@@ -3556,10 +3564,94 @@ private fun ImageGenerationProgressCard(percent: Int, status: String) {
             }
             LinearProgressIndicator(
                 progress = { (percent / 100f).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(5.dp).clip(OneCoreTokens.Radii.Pill),
+                modifier = Modifier.fillMaxWidth().height(5.dp).clip(TunTunTokens.Radii.Pill),
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surface,
             )
+        }
+    }
+}
+
+/**
+ * One command/tool step as its own card, placed directly under the message.
+ * Steps arrive one by one from the orchestrator, so the list grows live and in
+ * order — the same behaviour AntiGem uses for agent tool calls.
+ */
+@Composable
+private fun AgentStepCard(step: AgentStep, isLive: Boolean = false) {
+    var expanded by remember(step.id) { mutableStateOf(true) }
+    Surface(
+        shape = TunTunTokens.Radii.Card,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded },
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when (step.state) {
+                    TaskStepState.RUNNING -> CircularProgressIndicator(
+                        modifier = Modifier.size(13.dp),
+                        strokeWidth = 1.8.dp,
+                    )
+                    TaskStepState.FAILED -> Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    TaskStepState.COMPLETED -> Icon(
+                        Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                Text(
+                    text = step.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isLive && step.state == TaskStepState.RUNNING) {
+                    Text(
+                        text = "live",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            if (expanded && step.detail.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = step.detail,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = if ('\n' in step.detail) {
+                            androidx.compose.ui.text.font.FontFamily.Monospace
+                        } else {
+                            androidx.compose.ui.text.font.FontFamily.Default
+                        },
+                    ),
+                    color = if (step.state == TaskStepState.FAILED) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 10,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -3583,7 +3675,7 @@ private fun ManusTaskTimelineCard(steps: List<AgentStep>, initiallyExpanded: Boo
         else -> if (isLive) "Working..." else "Completed actions"
     }
     Surface(
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
@@ -3607,8 +3699,8 @@ private fun ManusTaskTimelineCard(steps: List<AgentStep>, initiallyExpanded: Boo
             }
             AnimatedVisibility(
                 visible = expanded,
-                enter = expandVertically(animationSpec = OneCoreTokens.Motion.snappySpring()),
-                exit = shrinkVertically(animationSpec = OneCoreTokens.Motion.snappySpring()),
+                enter = expandVertically(animationSpec = TunTunTokens.Motion.snappySpring()),
+                exit = shrinkVertically(animationSpec = TunTunTokens.Motion.snappySpring()),
             ) {
                 Column(modifier = Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     steps.forEach { step ->
@@ -3686,7 +3778,7 @@ private fun EmptyWorkspaceState(
     ) {
         if (activeAgent.supportsLocalBridgeOAuth() && !bridgeAuthStatus.signedIn) {
             Surface(
-                shape = OneCoreTokens.Radii.Card,
+                shape = TunTunTokens.Radii.Card,
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth(),
@@ -3764,7 +3856,7 @@ private fun EmptyWorkspaceState(
         }
 
         Surface(
-            shape = OneCoreTokens.Radii.Pill,
+            shape = TunTunTokens.Radii.Pill,
             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
         ) {
@@ -3864,7 +3956,7 @@ private fun EmptyWorkspaceState(
                         if (!linuxReady) onInstallLinux() else onInstallOpenCode()
                     }
                 },
-                shape = OneCoreTokens.Radii.Card,
+                shape = TunTunTokens.Radii.Card,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)),
                 modifier = Modifier.fillMaxWidth(),
@@ -3886,7 +3978,7 @@ private fun EmptyWorkspaceState(
                             )
                         }
                         Surface(
-                            shape = OneCoreTokens.Radii.Pill,
+                            shape = TunTunTokens.Radii.Pill,
                             color = MaterialTheme.colorScheme.primary,
                         ) {
                             Text(
@@ -3901,13 +3993,13 @@ private fun EmptyWorkspaceState(
                     if (activeState is ModuleInstallState.Downloading) {
                         LinearProgressIndicator(
                             progress = { activeState.progress.coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(OneCoreTokens.Radii.Pill),
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(TunTunTokens.Radii.Pill),
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surface,
                         )
                     } else if (activeState is ModuleInstallState.Installing) {
                         LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(OneCoreTokens.Radii.Pill),
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(TunTunTokens.Radii.Pill),
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surface,
                         )
@@ -3928,7 +4020,7 @@ private fun StartActionCard(
 ) {
     Surface(
         onClick = onClick,
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier,
@@ -3969,7 +4061,7 @@ internal fun ModuleStateBadge(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OneCoreControlSheet(
+private fun TunTunControlSheet(
     activeAgent: AgentKind,
     activeCustomAgent: CustomAgentProfile?,
     selectedModel: ModelOption?,
@@ -4032,7 +4124,7 @@ private fun OneCoreControlSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = OneCoreTokens.Radii.SheetTop,
+        shape = TunTunTokens.Radii.SheetTop,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -4062,7 +4154,7 @@ private fun OneCoreControlSheet(
                     )
                 }
                 Surface(
-                    shape = OneCoreTokens.Radii.Pill,
+                    shape = TunTunTokens.Radii.Pill,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Text(
@@ -4088,7 +4180,7 @@ private fun OneCoreControlSheet(
                     }
                 },
                 singleLine = true,
-                shape = OneCoreTokens.Radii.Card,
+                shape = TunTunTokens.Radii.Card,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -4104,7 +4196,7 @@ private fun OneCoreControlSheet(
                     actions.forEach { action ->
                         Surface(
                             onClick = { onPaletteAction(action.id) },
-                            shape = OneCoreTokens.Radii.Card,
+                            shape = TunTunTokens.Radii.Card,
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth(),
@@ -4144,7 +4236,7 @@ private fun OneCoreControlSheet(
             ControlMenuLabel("Model")
             Surface(
                 onClick = onOpenModels,
-                shape = OneCoreTokens.Radii.Card,
+                shape = TunTunTokens.Radii.Card,
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
@@ -4237,7 +4329,7 @@ private fun OneCoreControlSheet(
                     val isCurrent = session.id == currentSessionId
                     Surface(
                         onClick = { onOpenSession(session) },
-                        shape = OneCoreTokens.Radii.Card,
+                        shape = TunTunTokens.Radii.Card,
                         color = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                         border = BorderStroke(1.dp, if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth(),
@@ -4279,7 +4371,7 @@ private fun OneCoreControlSheet(
                     filteredCommands.take(12).forEach { command ->
                         Surface(
                             onClick = { onPickCommand(command) },
-                            shape = OneCoreTokens.Radii.Card,
+                            shape = TunTunTokens.Radii.Card,
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth(),
@@ -4320,7 +4412,7 @@ private fun OneCoreControlSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Surface(
                 onClick = onOpenSettings,
-                shape = OneCoreTokens.Radii.Card,
+                shape = TunTunTokens.Radii.Card,
                 color = Color.Transparent,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -4357,7 +4449,7 @@ private fun ControlMenuLabel(text: String) {
 private fun ControlMenuPill(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = OneCoreTokens.Radii.Pill,
+        shape = TunTunTokens.Radii.Pill,
         color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(
             1.dp,
@@ -4477,7 +4569,7 @@ private fun ModelPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = OneCoreTokens.Radii.SheetTop,
+        shape = TunTunTokens.Radii.SheetTop,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -4496,7 +4588,7 @@ private fun ModelPickerSheet(
                 ) {
                     Surface(
                         onClick = { inspectingModel = null },
-                        shape = OneCoreTokens.Radii.Pill,
+                        shape = TunTunTokens.Radii.Pill,
                         color = MaterialTheme.colorScheme.surfaceVariant,
                     ) {
                         Row(
@@ -4529,7 +4621,7 @@ private fun ModelPickerSheet(
                     )
                     Surface(
                         onClick = onDismiss,
-                        shape = OneCoreTokens.Radii.Pill,
+                        shape = TunTunTokens.Radii.Pill,
                         color = MaterialTheme.colorScheme.primary,
                     ) {
                         Text(
@@ -4558,7 +4650,7 @@ private fun ModelPickerSheet(
                 val activeLevel = if (isCurrentModel && reasoningLevel in subLevels) reasoningLevel else "Auto"
 
                 Surface(
-                    shape = OneCoreTokens.Radii.Card,
+                    shape = TunTunTokens.Radii.Card,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
@@ -4621,7 +4713,7 @@ private fun ModelPickerSheet(
                     Text("Models & Thinking Level", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Surface(
                         onClick = onDismiss,
-                        shape = OneCoreTokens.Radii.Pill,
+                        shape = TunTunTokens.Radii.Pill,
                         color = MaterialTheme.colorScheme.primary,
                     ) {
                         Text(
@@ -4642,7 +4734,7 @@ private fun ModelPickerSheet(
                         val active = activeTab == idx
                         Surface(
                             onClick = { activeTab = idx },
-                            shape = OneCoreTokens.Radii.Pill,
+                            shape = TunTunTokens.Radii.Pill,
                             color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.weight(1f),
                         ) {
@@ -4663,7 +4755,7 @@ private fun ModelPickerSheet(
                     onValueChange = { searchQuery = it },
                     placeholder = { Text(if (activeTab == 0) "Search models..." else "Search providers...") },
                     singleLine = true,
-                    shape = OneCoreTokens.Radii.Input,
+                    shape = TunTunTokens.Radii.Input,
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Search,
@@ -4710,7 +4802,7 @@ private fun ModelPickerSheet(
                                         rememberRecent(m)
                                         onSelect(m, true)
                                     },
-                                    shape = OneCoreTokens.Radii.Pill,
+                                    shape = TunTunTokens.Radii.Pill,
                                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
                                 ) {
@@ -4744,7 +4836,7 @@ private fun ModelPickerSheet(
 
             connectingProvider?.let { target ->
                 Surface(
-                    shape = OneCoreTokens.Radii.Card,
+                    shape = TunTunTokens.Radii.Card,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                 ) {
@@ -4755,7 +4847,7 @@ private fun ModelPickerSheet(
                             onValueChange = { apiKeyInput = it },
                             placeholder = { Text("Paste ${target.name} API key") },
                             singleLine = true,
-                            shape = OneCoreTokens.Radii.Input,
+                            shape = TunTunTokens.Radii.Input,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         if (connectError != null) {
@@ -4768,7 +4860,7 @@ private fun ModelPickerSheet(
                                     apiKeyInput = ""
                                     connectError = null
                                 },
-                                shape = OneCoreTokens.Radii.Pill,
+                                shape = TunTunTokens.Radii.Pill,
                             ) { Text("Cancel") }
                             Surface(
                                 onClick = {
@@ -4788,7 +4880,7 @@ private fun ModelPickerSheet(
                                         }
                                     }
                                 },
-                                shape = OneCoreTokens.Radii.Pill,
+                                shape = TunTunTokens.Radii.Pill,
                                 color = MaterialTheme.colorScheme.primary,
                             ) {
                                 Text(
@@ -4824,7 +4916,7 @@ private fun ModelPickerSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedButton(onClick = onRetry, shape = OneCoreTokens.Radii.Pill) {
+                    OutlinedButton(onClick = onRetry, shape = TunTunTokens.Radii.Pill) {
                         Text("Retry")
                     }
                 } else {
@@ -4844,7 +4936,7 @@ private fun ModelPickerSheet(
                                         onSelect(m, true)
                                     }
                                 },
-                                shape = OneCoreTokens.Radii.Card,
+                                shape = TunTunTokens.Radii.Card,
                                 color = if (isSel) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                             ) {
@@ -4873,7 +4965,7 @@ private fun ModelPickerSheet(
                                             )
                                         }
                                         if (isSel) {
-                                            Surface(shape = OneCoreTokens.Radii.Pill, color = MaterialTheme.colorScheme.primary) {
+                                            Surface(shape = TunTunTokens.Radii.Pill, color = MaterialTheme.colorScheme.primary) {
                                                 Text(
                                                     text = reasoningLevel,
                                                     style = MaterialTheme.typography.labelSmall,
@@ -4883,7 +4975,7 @@ private fun ModelPickerSheet(
                                             }
                                         }
                                         if (m.supportsReasoning && !isSel) {
-                                            Surface(shape = OneCoreTokens.Radii.Pill, color = MaterialTheme.colorScheme.surface) {
+                                            Surface(shape = TunTunTokens.Radii.Pill, color = MaterialTheme.colorScheme.surface) {
                                                 Text(
                                                     text = "Thinking",
                                                     style = MaterialTheme.typography.labelSmall,
@@ -4893,7 +4985,7 @@ private fun ModelPickerSheet(
                                             }
                                         }
                                         if (m.isFree) {
-                                            Surface(shape = OneCoreTokens.Radii.Pill, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)) {
+                                            Surface(shape = TunTunTokens.Radii.Pill, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)) {
                                                 Text(
                                                     text = "Free",
                                                     style = MaterialTheme.typography.labelSmall,
@@ -4955,7 +5047,7 @@ private fun ModelPickerSheet(
                                     connectError = null
                                 }
                             },
-                            shape = OneCoreTokens.Radii.Card,
+                            shape = TunTunTokens.Radii.Card,
                             color = if (p.isConnected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(1.dp, if (p.isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                         ) {
@@ -4981,7 +5073,7 @@ private fun ModelPickerSheet(
                                     )
                                 }
                                 Surface(
-                                    shape = OneCoreTokens.Radii.Pill,
+                                    shape = TunTunTokens.Radii.Pill,
                                     color = if (p.isConnected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface,
                                 ) {
                                     Text(
@@ -5027,7 +5119,7 @@ private fun GeneratedFileActionCard(filePath: String) {
     }
 
     Surface(
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, if (isApk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -5039,7 +5131,7 @@ private fun GeneratedFileActionCard(filePath: String) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Surface(
-                shape = OneCoreTokens.Radii.Card,
+                shape = TunTunTokens.Radii.Card,
                 color = if (isApk) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier.size(36.dp),
             ) {
@@ -5097,7 +5189,7 @@ private fun GeneratedFileActionCard(filePath: String) {
                         android.widget.Toast.makeText(context, "Unable to open file: ${err.message}", android.widget.Toast.LENGTH_SHORT).show()
                     }
                 },
-                shape = OneCoreTokens.Radii.Pill,
+                shape = TunTunTokens.Radii.Pill,
                 color = MaterialTheme.colorScheme.primary,
             ) {
                 Row(
@@ -5223,7 +5315,7 @@ private fun QuestionAnswerCard(
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -5341,7 +5433,7 @@ private fun QuestionChoiceRow(
 ) {
     Surface(
         onClick = onClick,
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,

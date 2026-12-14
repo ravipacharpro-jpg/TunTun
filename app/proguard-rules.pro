@@ -1,4 +1,4 @@
-# Keep OneCore classes, entry points, and JSON/reflection models intact
+# Keep TunTun classes, entry points, and JSON/reflection models intact
 -keep class ai.onecore.** { *; }
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 

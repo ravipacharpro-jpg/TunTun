@@ -19,7 +19,7 @@ import java.util.Locale
  * Everything stays on the device: the crash report is written to internal storage and the
  * user decides whether to share it (WhatsApp / Telegram / email) from Settings.
  */
-object OneCoreDiagnostics {
+object TunTunDiagnostics {
     private const val DIR = "diagnostics"
     private const val LAST_CRASH = "last-crash.txt"
     private const val PREFS = "onecore_diag"

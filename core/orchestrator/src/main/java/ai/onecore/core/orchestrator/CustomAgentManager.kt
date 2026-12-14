@@ -131,7 +131,7 @@ class CustomAgentManager(private val bridge: BridgeProcessManager) {
 
         result.fold(
             onSuccess = { reply ->
-                val finalReply = OneCoreOrchestrator.processGitHubIssueTag(
+                val finalReply = TunTunOrchestrator.processGitHubIssueTag(
                     reply.ifBlank { "(No output from ${agent.displayName})" },
                     tokenProvider("github"),
                 )

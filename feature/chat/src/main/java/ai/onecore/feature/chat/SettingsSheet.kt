@@ -1,6 +1,6 @@
 package ai.onecore.feature.chat
 
-import ai.onecore.core.design.OneCoreTokens
+import ai.onecore.core.design.TunTunTokens
 import ai.onecore.core.orchestrator.AgentKind
 import ai.onecore.core.orchestrator.BridgeProcessManager
 import ai.onecore.core.orchestrator.CustomAgentProfile
@@ -8,9 +8,9 @@ import ai.onecore.core.orchestrator.DynamicIslandPrefs
 import ai.onecore.core.orchestrator.ManagedModuleId
 import ai.onecore.core.orchestrator.ManagedModuleInfo
 import ai.onecore.core.orchestrator.ModuleInstallState
-import ai.onecore.core.orchestrator.OneCoreAccessibilityService
-import ai.onecore.core.orchestrator.OneCoreAdbPairManager
-import ai.onecore.core.orchestrator.OneCoreDiagnostics
+import ai.onecore.core.orchestrator.TunTunAccessibilityService
+import ai.onecore.core.orchestrator.TunTunAdbPairManager
+import ai.onecore.core.orchestrator.TunTunDiagnostics
 import ai.onecore.core.vault.CapabilityManifest
 import ai.onecore.core.vault.VaultRepository
 import android.content.Intent
@@ -153,7 +153,7 @@ fun SettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = OneCoreTokens.Radii.SheetTop,
+        shape = TunTunTokens.Radii.SheetTop,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -194,7 +194,7 @@ fun SettingsSheet(
                 if (category == "modules") {
                     Surface(
                         onClick = onCheckUpdates,
-                        shape = OneCoreTokens.Radii.Pill,
+                        shape = TunTunTokens.Radii.Pill,
                         color = MaterialTheme.colorScheme.surfaceVariant,
                     ) {
                         Text(
@@ -345,8 +345,8 @@ fun SettingsSheet(
                             showChevron = false,
                             onClick = {
                                 scope.launch {
-                                    val file = OneCoreDiagnostics.export(context)
-                                    if (file != null) OneCoreDiagnostics.share(context, file)
+                                    val file = TunTunDiagnostics.export(context)
+                                    if (file != null) TunTunDiagnostics.share(context, file)
                                 }
                             },
                         )
@@ -390,7 +390,7 @@ fun SettingsSheet(
 
                 "permissions" -> {
                     Surface(
-                        shape = OneCoreTokens.Radii.Card,
+                        shape = TunTunTokens.Radii.Card,
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
@@ -410,7 +410,7 @@ fun SettingsSheet(
                                     val active = agentAccessMode == mode
                                     Surface(
                                         onClick = { onChangeAgentAccessMode(mode) },
-                                        shape = OneCoreTokens.Radii.Pill,
+                                        shape = TunTunTokens.Radii.Pill,
                                         color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface,
                                         border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                                         modifier = Modifier.weight(1f),
@@ -488,7 +488,7 @@ fun SettingsSheet(
                                     onSelectAgent(AgentKind.OPENCODE)
                                 }
                             },
-                            shape = OneCoreTokens.Radii.Card,
+                            shape = TunTunTokens.Radii.Card,
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
@@ -505,7 +505,7 @@ fun SettingsSheet(
                                 if (st is ModuleInstallState.Installed && st.updateVersion == null) {
                                     Surface(
                                         onClick = { onDeleteModule(info.module) },
-                                        shape = OneCoreTokens.Radii.Pill,
+                                        shape = TunTunTokens.Radii.Pill,
                                         color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
                                     ) {
@@ -532,7 +532,7 @@ fun SettingsSheet(
                             val active = (themeMode !in listOf("dark", "light") && mode == "default") || themeMode == mode
                             Surface(
                                 onClick = { onChangeThemeMode(mode) },
-                                shape = OneCoreTokens.Radii.Pill,
+                                shape = TunTunTokens.Radii.Pill,
                                 color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.weight(1f),
@@ -554,7 +554,7 @@ fun SettingsSheet(
                             val active = kotlin.math.abs(chatFontScale - scale) < 0.03f
                             Surface(
                                 onClick = { onChangeFontScale(scale) },
-                                shape = OneCoreTokens.Radii.Pill,
+                                shape = TunTunTokens.Radii.Pill,
                                 color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.weight(1f),
@@ -578,7 +578,7 @@ fun SettingsSheet(
                         Text("Speech Voices", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Surface(
                             onClick = onTestVoice,
-                            shape = OneCoreTokens.Radii.Pill,
+                            shape = TunTunTokens.Radii.Pill,
                             color = MaterialTheme.colorScheme.surfaceVariant,
                         ) {
                             Text("Test Audio", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
@@ -594,7 +594,7 @@ fun SettingsSheet(
                                 val active = selectedVoiceName == voiceName
                                 Surface(
                                     onClick = { onSelectVoiceName(voiceName, "Hello, this is English India voice ${idx + 1}.") },
-                                    shape = OneCoreTokens.Radii.Pill,
+                                    shape = TunTunTokens.Radii.Pill,
                                     color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
                                     border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                                     modifier = Modifier.weight(1f),
@@ -621,7 +621,7 @@ fun SettingsSheet(
                                 val active = selectedVoiceName == voiceName
                                 Surface(
                                     onClick = { onSelectVoiceName(voiceName, "नमस्ते, यह हिंदी इंडिया आवाज़ ${idx + 1} है।") },
-                                    shape = OneCoreTokens.Radii.Pill,
+                                    shape = TunTunTokens.Radii.Pill,
                                     color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
                                     border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                                     modifier = Modifier.weight(1f),
@@ -652,7 +652,7 @@ fun SettingsSheet(
                                     onChangeSpeechRate(rate)
                                     onTestVoice()
                                 },
-                                shape = OneCoreTokens.Radii.Pill,
+                                shape = TunTunTokens.Radii.Pill,
                                 color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.weight(1f),
@@ -695,7 +695,7 @@ fun SettingsSheet(
                     var voiceGender by remember { mutableStateOf(DynamicIslandPrefs.getVoiceGender(context)) }
                     var islandApi by remember { mutableStateOf(DynamicIslandPrefs.getApiProvider(context)) }
                     var hasOverlayPerm by remember { mutableStateOf(DynamicIslandPrefs.hasOverlayPermission(context)) }
-                    var accessibilityOn by remember { mutableStateOf(OneCoreAccessibilityService.isEnabled()) }
+                    var accessibilityOn by remember { mutableStateOf(TunTunAccessibilityService.isEnabled()) }
 
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -823,7 +823,7 @@ fun SettingsSheet(
                                     DynamicIslandPrefs.refreshService(context)
                                 },
                                 modifier = Modifier.weight(1f),
-                                shape = OneCoreTokens.Radii.Card,
+                                shape = TunTunTokens.Radii.Card,
                                 color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(
                                     1.dp,
@@ -843,7 +843,7 @@ fun SettingsSheet(
                         Surface(
                             onClick = { showMoreVoices = !showMoreVoices },
                             modifier = Modifier.weight(0.9f),
-                            shape = OneCoreTokens.Radii.Card,
+                            shape = TunTunTokens.Radii.Card,
                             color = if (showMoreVoices) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(
                                 1.dp,
@@ -875,7 +875,7 @@ fun SettingsSheet(
                                             DynamicIslandPrefs.refreshService(context)
                                         },
                                         modifier = Modifier.weight(1f),
-                                        shape = OneCoreTokens.Radii.Card,
+                                        shape = TunTunTokens.Radii.Card,
                                         color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
                                         border = BorderStroke(
                                             1.dp,
@@ -915,7 +915,7 @@ fun SettingsSheet(
                                     DynamicIslandPrefs.setApiProvider(context, id)
                                 },
                                 modifier = Modifier.weight(1f),
-                                shape = OneCoreTokens.Radii.Card,
+                                shape = TunTunTokens.Radii.Card,
                                 color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(
                                     1.dp,
@@ -936,7 +936,7 @@ fun SettingsSheet(
 
                     Surface(
                         onClick = {
-                            accessibilityOn = OneCoreAccessibilityService.isEnabled()
+                            accessibilityOn = TunTunAccessibilityService.isEnabled()
                             runCatching {
                                 context.startActivity(
                                     Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -944,7 +944,7 @@ fun SettingsSheet(
                                 )
                             }
                         },
-                        shape = OneCoreTokens.Radii.Card,
+                        shape = TunTunTokens.Radii.Card,
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
@@ -973,7 +973,7 @@ fun SettingsSheet(
                         .forEach { cred ->
                         Surface(
                             onClick = { onRequestToken(cred.provider) },
-                            shape = OneCoreTokens.Radii.Card,
+                            shape = TunTunTokens.Radii.Card,
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
@@ -998,7 +998,7 @@ fun SettingsSheet(
                         }
                     }
                     Surface(
-                        shape = OneCoreTokens.Radii.Card,
+                        shape = TunTunTokens.Radii.Card,
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
@@ -1053,7 +1053,7 @@ private fun SettingsSectionGroup(
             modifier = Modifier.padding(horizontal = 4.dp),
         )
         Surface(
-            shape = OneCoreTokens.Radii.Card,
+            shape = TunTunTokens.Radii.Card,
             color = MaterialTheme.colorScheme.surfaceVariant,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
@@ -1082,7 +1082,7 @@ private fun SettingsGroupRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Surface(
-            shape = OneCoreTokens.Radii.Card,
+            shape = TunTunTokens.Radii.Card,
             color = badgeColor.copy(alpha = 0.16f),
             modifier = Modifier.size(30.dp),
         ) {
@@ -1131,8 +1131,8 @@ private fun WirelessAdbSection(
     var pairCode by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val adbInstalled = adbInfo?.state is ModuleInstallState.Installed
-    val pairStatus by OneCoreAdbPairManager.status.collectAsState()
-    val pairTarget by OneCoreAdbPairManager.discoveredPairingTarget.collectAsState()
+    val pairStatus by TunTunAdbPairManager.status.collectAsState()
+    val pairTarget by TunTunAdbPairManager.discoveredPairingTarget.collectAsState()
 
     if (adbInfo != null) {
         val verText = when (val s = adbInfo.state) {
@@ -1143,7 +1143,7 @@ private fun WirelessAdbSection(
             ModuleInstallState.NotInstalled -> adbInfo.module.subtitle
         }
         Surface(
-            shape = OneCoreTokens.Radii.Card,
+            shape = TunTunTokens.Radii.Card,
             color = MaterialTheme.colorScheme.surfaceVariant,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
@@ -1160,7 +1160,7 @@ private fun WirelessAdbSection(
                 if (st is ModuleInstallState.Installed && st.updateVersion == null) {
                     Surface(
                         onClick = onDeleteAdb,
-                        shape = OneCoreTokens.Radii.Pill,
+                        shape = TunTunTokens.Radii.Pill,
                         color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
                     ) {
@@ -1180,7 +1180,7 @@ private fun WirelessAdbSection(
     }
 
     Surface(
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -1198,12 +1198,12 @@ private fun WirelessAdbSection(
             if (adbInstalled) {
                 Surface(
                     onClick = {
-                        OneCoreAdbPairManager.startDiscoveryAndNotification(context)
+                        TunTunAdbPairManager.startDiscoveryAndNotification(context)
                         runCatching {
                             context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
                     },
-                    shape = OneCoreTokens.Radii.Pill,
+                    shape = TunTunTokens.Radii.Pill,
                     color = MaterialTheme.colorScheme.primary,
                 ) {
                     Text(
@@ -1218,7 +1218,7 @@ private fun WirelessAdbSection(
                     onValueChange = { pairCode = it },
                     label = { Text("6-digit Pairing Code") },
                     singleLine = true,
-                    shape = OneCoreTokens.Radii.Input,
+                    shape = TunTunTokens.Radii.Input,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1228,12 +1228,12 @@ private fun WirelessAdbSection(
                             busy = true
                             scope.launch {
                                 withContext(Dispatchers.IO) {
-                                    OneCoreAdbPairManager.pairWithCode(context, pairCode)
+                                    TunTunAdbPairManager.pairWithCode(context, pairCode)
                                 }
                                 busy = false
                             }
                         },
-                        shape = OneCoreTokens.Radii.Pill,
+                        shape = TunTunTokens.Radii.Pill,
                     ) { Text(if (busy) "Pairing..." else "Pair with Code") }
                 }
             }
@@ -1277,7 +1277,7 @@ private fun CloudSyncSection() {
     }
 
     Surface(
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -1321,7 +1321,7 @@ private fun CloudSyncSection() {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
                     onClick = { exportLauncher.launch("onecore-chat-backup.json") },
-                    shape = OneCoreTokens.Radii.Pill,
+                    shape = TunTunTokens.Radii.Pill,
                     color = MaterialTheme.colorScheme.primary,
                 ) {
                     Text(
@@ -1333,7 +1333,7 @@ private fun CloudSyncSection() {
                 }
                 OutlinedButton(
                     onClick = { importLauncher.launch(arrayOf("application/json")) },
-                    shape = OneCoreTokens.Radii.Pill,
+                    shape = TunTunTokens.Radii.Pill,
                 ) {
                     Text("Restore Backup")
                 }
@@ -1462,7 +1462,7 @@ private fun McpServersSection() {
     }
 
     Surface(
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -1503,7 +1503,7 @@ private fun McpServersSection() {
                 onValueChange = { newName = it },
                 label = { Text("Server Name (e.g. fetch, github)") },
                 singleLine = true,
-                shape = OneCoreTokens.Radii.Input,
+                shape = TunTunTokens.Radii.Input,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
@@ -1511,7 +1511,7 @@ private fun McpServersSection() {
                 onValueChange = { newTarget = it },
                 label = { Text(if (isRemote) "Remote MCP URL (https://...)" else "Command (e.g. npx -y @modelcontextprotocol/server-fetch)") },
                 singleLine = true,
-                shape = OneCoreTokens.Radii.Input,
+                shape = TunTunTokens.Radii.Input,
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1529,7 +1529,7 @@ private fun McpServersSection() {
                         newTarget = ""
                     }
                 },
-                shape = OneCoreTokens.Radii.Pill,
+                shape = TunTunTokens.Radii.Pill,
                 color = if (newName.isNotBlank() && newTarget.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
             ) {
                 Text(
@@ -1781,7 +1781,7 @@ private fun AgentIntegrationCard(
     onTertiaryClick: (() -> Unit)? = null,
 ) {
     Surface(
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(
             width = if (isSelected) 1.5.dp else 1.dp,
@@ -1828,7 +1828,7 @@ private fun AgentIntegrationCard(
                         val active = acct == activeAccount
                         Surface(
                             onClick = { onSwitchAccount(acct) },
-                            shape = OneCoreTokens.Radii.Pill,
+                            shape = TunTunTokens.Radii.Pill,
                             color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                         ) {
@@ -1845,7 +1845,7 @@ private fun AgentIntegrationCard(
                     if (onAddAccount != null) {
                         Surface(
                             onClick = onAddAccount,
-                            shape = OneCoreTokens.Radii.Pill,
+                            shape = TunTunTokens.Radii.Pill,
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {

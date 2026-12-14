@@ -11,7 +11,7 @@ import android.os.Build
 import android.os.IBinder
 import kotlin.system.exitProcess
 
-class OneCoreAgentService : Service() {
+class TunTunAgentService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -41,7 +41,7 @@ class OneCoreAgentService : Service() {
         val openPi = launchIntent?.let {
             PendingIntent.getActivity(this, 10, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
-        val exitIntent = Intent(this, OneCoreAgentService::class.java).setAction(ACTION_EXIT)
+        val exitIntent = Intent(this, TunTunAgentService::class.java).setAction(ACTION_EXIT)
         val exitPi = PendingIntent.getService(this, 11, exitIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
@@ -81,7 +81,7 @@ class OneCoreAgentService : Service() {
 
         fun start(context: Context, label: String = "OpenCode Workspace active") {
             runCatching {
-                val i = Intent(context, OneCoreAgentService::class.java).putExtra(EXTRA_LABEL, label)
+                val i = Intent(context, TunTunAgentService::class.java).putExtra(EXTRA_LABEL, label)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(i)
                 } else {
@@ -92,7 +92,7 @@ class OneCoreAgentService : Service() {
 
         fun stop(context: Context) {
             runCatching {
-                context.stopService(Intent(context, OneCoreAgentService::class.java))
+                context.stopService(Intent(context, TunTunAgentService::class.java))
             }
         }
     }

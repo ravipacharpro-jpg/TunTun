@@ -120,7 +120,7 @@ dependencies {
     implementation(libs.play.services.ads)
 }
 
-val buildOneCoreBridge by tasks.registering(Exec::class) {
+val buildTunTunBridge by tasks.registering(Exec::class) {
     val bridgeDir = rootProject.file("bridge")
     val outSo = file("src/main/jniLibs/arm64-v8a/libonecore_bridge.so")
     inputs.dir(bridgeDir)
@@ -134,5 +134,5 @@ val buildOneCoreBridge by tasks.registering(Exec::class) {
 }
 
 tasks.named("preBuild") {
-    dependsOn(buildOneCoreBridge)
+    dependsOn(buildTunTunBridge)
 }

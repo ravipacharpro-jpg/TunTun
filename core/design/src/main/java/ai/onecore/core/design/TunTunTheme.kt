@@ -13,7 +13,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 
-object OneCoreTokens {
+object TunTunTokens {
     object Colors {
         val Charcoal = Color(0xFF252C36)
         val Mint = Color(0xFF5CE09A)
@@ -52,61 +52,61 @@ object OneCoreTokens {
     }
 }
 
-private val OneCoreDarkColors = darkColorScheme(
-    primary = OneCoreTokens.Colors.Mint,
+private val TunTunDarkColors = darkColorScheme(
+    primary = TunTunTokens.Colors.Mint,
     onPrimary = Color(0xFF0B1F14),
-    secondary = OneCoreTokens.Colors.Charcoal,
+    secondary = TunTunTokens.Colors.Charcoal,
     onSecondary = Color.White,
-    background = OneCoreTokens.Colors.DarkBg,
+    background = TunTunTokens.Colors.DarkBg,
     onBackground = Color(0xFFF2F4F8),
-    surface = OneCoreTokens.Colors.DarkSurface,
+    surface = TunTunTokens.Colors.DarkSurface,
     onSurface = Color(0xFFF2F4F8),
-    surfaceVariant = OneCoreTokens.Colors.DarkCard,
-    onSurfaceVariant = OneCoreTokens.Colors.TextMutedDark,
-    outlineVariant = OneCoreTokens.Colors.HairlineDark,
-    error = OneCoreTokens.Colors.Danger,
+    surfaceVariant = TunTunTokens.Colors.DarkCard,
+    onSurfaceVariant = TunTunTokens.Colors.TextMutedDark,
+    outlineVariant = TunTunTokens.Colors.HairlineDark,
+    error = TunTunTokens.Colors.Danger,
 )
 
-private val OneCorePitchDarkColors = darkColorScheme(
-    primary = OneCoreTokens.Colors.Mint,
+private val TunTunPitchDarkColors = darkColorScheme(
+    primary = TunTunTokens.Colors.Mint,
     onPrimary = Color(0xFF0B1F14),
-    secondary = OneCoreTokens.Colors.Charcoal,
+    secondary = TunTunTokens.Colors.Charcoal,
     onSecondary = Color.White,
     background = Color(0xFF000000),
     onBackground = Color(0xFFF5F7FA),
     surface = Color(0xFF07080A),
     onSurface = Color(0xFFF5F7FA),
     surfaceVariant = Color(0xFF101318),
-    onSurfaceVariant = OneCoreTokens.Colors.TextMutedDark,
-    outlineVariant = OneCoreTokens.Colors.HairlineDark,
-    error = OneCoreTokens.Colors.Danger,
+    onSurfaceVariant = TunTunTokens.Colors.TextMutedDark,
+    outlineVariant = TunTunTokens.Colors.HairlineDark,
+    error = TunTunTokens.Colors.Danger,
 )
 
-private val OneCoreLightColors = lightColorScheme(
-    primary = OneCoreTokens.Colors.Charcoal,
+private val TunTunLightColors = lightColorScheme(
+    primary = TunTunTokens.Colors.Charcoal,
     onPrimary = Color.White,
-    secondary = OneCoreTokens.Colors.Mint,
+    secondary = TunTunTokens.Colors.Mint,
     onSecondary = Color(0xFF0B1F14),
-    background = OneCoreTokens.Colors.LightBg,
+    background = TunTunTokens.Colors.LightBg,
     onBackground = Color(0xFF141820),
-    surface = OneCoreTokens.Colors.LightSurface,
+    surface = TunTunTokens.Colors.LightSurface,
     onSurface = Color(0xFF141820),
-    surfaceVariant = OneCoreTokens.Colors.LightCard,
-    onSurfaceVariant = OneCoreTokens.Colors.TextMutedLight,
-    outlineVariant = OneCoreTokens.Colors.HairlineLight,
-    error = OneCoreTokens.Colors.Danger,
+    surfaceVariant = TunTunTokens.Colors.LightCard,
+    onSurfaceVariant = TunTunTokens.Colors.TextMutedLight,
+    outlineVariant = TunTunTokens.Colors.HairlineLight,
+    error = TunTunTokens.Colors.Danger,
 )
 
 @Composable
-fun OneCoreTheme(
+fun TunTunTheme(
     darkTheme: Boolean = true,
     themeMode: String = "default",
     content: @Composable () -> Unit,
 ) {
     val scheme = when (themeMode) {
-        "light" -> OneCoreLightColors
-        "dark" -> OneCorePitchDarkColors
-        else -> if (darkTheme) OneCoreDarkColors else OneCoreLightColors
+        "light" -> TunTunLightColors
+        "dark" -> TunTunPitchDarkColors
+        else -> if (darkTheme) TunTunDarkColors else TunTunLightColors
     }
     val baseDensity = LocalDensity.current
     val clampedDensity = Density(

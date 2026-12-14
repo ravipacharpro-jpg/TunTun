@@ -192,7 +192,7 @@ class BridgeProcessManager(private val context: Context) {
                     else conn.inputStream.bufferedReader().use { it.readText() }
                 }.getOrNull()
                 if (result != null) {
-                    Log.i("OneCoreBridge", "opencode warm start: $result")
+                    Log.i("TunTunBridge", "opencode warm start: $result")
                     return@launch
                 }
                 delay(4000)
@@ -274,6 +274,6 @@ class BridgeProcessManager(private val context: Context) {
         }
         conn.responseCode in 200..499
     }.onFailure {
-        Log.w("OneCoreBridge", "pingBridge failed: ${it.javaClass.simpleName}: ${it.message}")
+        Log.w("TunTunBridge", "pingBridge failed: ${it.javaClass.simpleName}: ${it.message}")
     }.getOrDefault(false)
 }

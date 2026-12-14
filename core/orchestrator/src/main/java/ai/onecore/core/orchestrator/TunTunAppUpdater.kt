@@ -27,7 +27,7 @@ data class AppReleaseInfo(
 /** Package id + versionCode read straight from an APK file. */
 data class ApkIdentity(val packageName: String, val versionCode: Long)
 
-object OneCoreAppUpdater {
+object TunTunAppUpdater {
     private const val RELEASES_API = "https://api.github.com/repos/ravipacharpro-jpg/TunTun/releases/latest"
     private const val UPDATES_DIR = "updates"
     private const val APK_FILE_NAME = "onecore-latest.apk"

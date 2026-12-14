@@ -59,7 +59,7 @@ class VaultRepository(private val context: Context) {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
             )
         }.onFailure {
-            Log.e("OneCoreVault", "Encrypted prefs unavailable: ${it.javaClass.simpleName}", it)
+            Log.e("TunTunVault", "Encrypted prefs unavailable: ${it.javaClass.simpleName}", it)
         }.getOrNull()
     }
 

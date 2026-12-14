@@ -1,6 +1,6 @@
 package ai.onecore.feature.terminal
 
-import ai.onecore.core.design.OneCoreTokens
+import ai.onecore.core.design.TunTunTokens
 import ai.onecore.core.orchestrator.BridgeProcessManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -46,7 +46,7 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OneCoreTerminalSheet(
+fun TunTunTerminalSheet(
     bridge: BridgeProcessManager,
     onDismiss: () -> Unit,
 ) {
@@ -88,7 +88,7 @@ fun OneCoreTerminalSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = OneCoreTokens.Radii.SheetTop,
+        shape = TunTunTokens.Radii.SheetTop,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -107,8 +107,8 @@ fun OneCoreTerminalSheet(
             }
 
             Surface(
-                shape = OneCoreTokens.Radii.Card,
-                color = OneCoreTokens.Colors.DarkBg,
+                shape = TunTunTokens.Radii.Card,
+                color = TunTunTokens.Colors.DarkBg,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth().height(260.dp),
             ) {
@@ -129,7 +129,7 @@ fun OneCoreTerminalSheet(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { runCmd() }),
-                    shape = OneCoreTokens.Radii.Input,
+                    shape = TunTunTokens.Radii.Input,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { runCmd() }, enabled = !running && cmd.isNotBlank()) {

@@ -1,14 +1,14 @@
 package ai.onecore.app
 
-import ai.onecore.core.design.OneCoreTheme
+import ai.onecore.core.design.TunTunTheme
 import ai.onecore.core.orchestrator.BridgeProcessManager
 import ai.onecore.core.orchestrator.ChatHistoryRepository
 import ai.onecore.core.orchestrator.DynamicIslandPrefs
 import ai.onecore.core.orchestrator.ModuleManager
-import ai.onecore.core.orchestrator.OneCoreAgentService
-import ai.onecore.core.orchestrator.OneCoreDiagnostics
+import ai.onecore.core.orchestrator.TunTunAgentService
+import ai.onecore.core.orchestrator.TunTunDiagnostics
 import ai.onecore.core.vault.VaultRepository
-import ai.onecore.feature.chat.OneCoreChatScreen
+import ai.onecore.feature.chat.TunTunChatScreen
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -34,23 +34,23 @@ import com.google.android.gms.ads.MobileAds
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        OneCoreDiagnostics.installCrashHandler(this)
+        TunTunDiagnostics.installCrashHandler(this)
         runCatching {
             // Explicitly make sure test ads are off; leaving them on keeps the Start.io dashboard at 0.
             StartAppSDK.setTestAdsEnabled(false)
             StartAppSDK.init(this, BuildConfig.STARTIO_APP_ID, false)
             StartAppAd.disableSplash()
-            Log.i("OneCoreAds", "Start.io initialized with appId=${BuildConfig.STARTIO_APP_ID}")
+            Log.i("TunTunAds", "Start.io initialized with appId=${BuildConfig.STARTIO_APP_ID}")
         }.onFailure {
-            Log.e("OneCoreAds", "Start.io init failed (appId=${BuildConfig.STARTIO_APP_ID})", it)
+            Log.e("TunTunAds", "Start.io init failed (appId=${BuildConfig.STARTIO_APP_ID})", it)
         }
         runCatching {
             // AdMob is the primary network; Start.io stays as the fallback.
             MobileAds.initialize(this) {
-                Log.i("OneCoreAds", "AdMob initialized (appId=${BuildConfig.ADMOB_APP_ID})")
+                Log.i("TunTunAds", "AdMob initialized (appId=${BuildConfig.ADMOB_APP_ID})")
             }
         }.onFailure {
-            Log.e("OneCoreAds", "AdMob init failed (appId=${BuildConfig.ADMOB_APP_ID})", it)
+            Log.e("TunTunAds", "AdMob init failed (appId=${BuildConfig.ADMOB_APP_ID})", it)
         }
         enableEdgeToEdge()
         setContent {
@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
             }
             LaunchedEffect(Unit) {
                 bridge.ensureStarted()
-                OneCoreAgentService.start(applicationContext, "OpenCode Workspace active")
+                TunTunAgentService.start(applicationContext, "OpenCode Workspace active")
                 if (DynamicIslandPrefs.isEnabled(applicationContext) && DynamicIslandPrefs.hasOverlayPermission(applicationContext)) {
                     DynamicIslandPrefs.startService(applicationContext)
                 }
@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
                         finishAffinity()
                     }
                 }
-                val filter = IntentFilter(OneCoreAgentService.ACTION_APP_EXIT)
+                val filter = IntentFilter(TunTunAgentService.ACTION_APP_EXIT)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     registerReceiver(exitReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
                 } else {
@@ -97,8 +97,8 @@ class MainActivity : ComponentActivity() {
                 }
                 onDispose { runCatching { unregisterReceiver(exitReceiver) } }
             }
-            OneCoreTheme(darkTheme = isDark, themeMode = themeMode) {
-                OneCoreChatScreen(
+            TunTunTheme(darkTheme = isDark, themeMode = themeMode) {
+                TunTunChatScreen(
                     vault = vault,
                     bridge = bridge,
                     moduleManager = moduleManager,

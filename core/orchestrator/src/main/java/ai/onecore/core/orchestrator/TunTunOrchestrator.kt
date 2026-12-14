@@ -249,7 +249,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                     }
                     val issueMatch = Regex("""\[REPORT_GITHUB_ISSUE:\s*([^|\]]+?)\s*\|\s*([^\]]+)\]""").find(finalText)
                     if (issueMatch != null) {
-                        finalText = OneCoreOrchestrator.processGitHubIssueTag(finalText, tokenProvider("github"))
+                        finalText = TunTunOrchestrator.processGitHubIssueTag(finalText, tokenProvider("github"))
                     }
                     emit(OrchestratorEvent.Completed(ChatMessage(isUser = false, agent = kind, text = finalText, imagePath = resolvedImage, attachmentPaths = resolvedFiles, steps = outcome.toolSteps)))
                 },
@@ -512,7 +512,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
             }
             if (items.isEmpty()) "none" else items.joinToString("; ")
         }.getOrDefault("unknown")
-        val adbStatus = OneCoreAdbPairManager.status.value
+        val adbStatus = TunTunAdbPairManager.status.value
         val workspacePath = File(bridge.homeDir, "workspace").absolutePath
         return buildString {
             append("[LIVE RUNTIME STATUS:\n")
@@ -584,7 +584,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
             val json = runCatching { body?.let { JSONObject(it) } }.getOrNull()
             val message = json?.optString("error")?.takeIf { it.isNotBlank() }
             val unavailable = json?.optBoolean("opencode_unavailable", false) ?: false
-            if (message != null) android.util.Log.w("OneCoreOrchestrator", "opencode start failed: $message")
+            if (message != null) android.util.Log.w("TunTunOrchestrator", "opencode start failed: $message")
             return message to unavailable
         }
 
@@ -1140,7 +1140,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
     }
 }
 
-class OneCoreOrchestrator(
+class TunTunOrchestrator(
     private val bridge: BridgeProcessManager? = null,
     adapters: List<AgentAdapter> = listOf(
         OpenCodeAdapter(bridge),

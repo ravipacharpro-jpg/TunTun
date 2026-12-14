@@ -1,6 +1,6 @@
 package ai.onecore.core.vault
 
-import ai.onecore.core.design.OneCoreTokens
+import ai.onecore.core.design.TunTunTokens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -57,7 +57,7 @@ fun TokenRequestSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = OneCoreTokens.Radii.SheetTop,
+        shape = TunTunTokens.Radii.SheetTop,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -70,7 +70,7 @@ fun TokenRequestSheet(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Surface(
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                    shape = OneCoreTokens.Radii.Card,
+                    shape = TunTunTokens.Radii.Card,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
@@ -95,7 +95,7 @@ fun TokenRequestSheet(
 
             if (payload.scopes.isNotEmpty()) {
                 Surface(
-                    shape = OneCoreTokens.Radii.Card,
+                    shape = TunTunTokens.Radii.Card,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
@@ -113,7 +113,7 @@ fun TokenRequestSheet(
                 onValueChange = { accountLabel = it },
                 label = { Text("Account label") },
                 singleLine = true,
-                shape = OneCoreTokens.Radii.Card,
+                shape = TunTunTokens.Radii.Card,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -122,7 +122,7 @@ fun TokenRequestSheet(
                 onValueChange = { tokenInput = it },
                 label = { Text("Access token / API key") },
                 singleLine = true,
-                shape = OneCoreTokens.Radii.Card,
+                shape = TunTunTokens.Radii.Card,
                 visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
                     IconButton(onClick = { reveal = !reveal }) {
@@ -138,7 +138,7 @@ fun TokenRequestSheet(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = onDismiss,
-                    shape = OneCoreTokens.Radii.Pill,
+                    shape = TunTunTokens.Radii.Pill,
                     modifier = Modifier.weight(1f),
                 ) { Text("Cancel") }
 
@@ -148,7 +148,7 @@ fun TokenRequestSheet(
                         onSave(accountLabel, tokenInput)
                     },
                     enabled = tokenInput.isNotBlank(),
-                    shape = OneCoreTokens.Radii.Pill,
+                    shape = TunTunTokens.Radii.Pill,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier.weight(1f),
                 ) { Text("Save to Vault") }

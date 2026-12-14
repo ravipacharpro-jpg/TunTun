@@ -39,7 +39,7 @@
             </intent-filter>
         </activity>
         <service
-            android:name="ai.onecore.core.orchestrator.OneCoreAgentService"
+            android:name="ai.onecore.core.orchestrator.TunTunAgentService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
@@ -47,7 +47,7 @@
             android:exported="false"
             android:foregroundServiceType="microphone|dataSync" />
         <service
-            android:name="ai.onecore.core.orchestrator.OneCoreAccessibilityService"
+            android:name="ai.onecore.core.orchestrator.TunTunAccessibilityService"
             android:exported="false"
             android:label="TunTun Voice Control"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -59,7 +59,7 @@
                 android:resource="@xml/onecore_accessibility_service" />
         </service>
         <receiver
-            android:name="ai.onecore.core.orchestrator.OneCoreAdbPairReceiver"
+            android:name="ai.onecore.core.orchestrator.TunTunAdbPairReceiver"
             android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -2,7 +2,7 @@ package ai.onecore.app
 
 import ai.onecore.core.orchestrator.BridgeProcessManager
 import ai.onecore.core.orchestrator.DynamicIslandPrefs
-import ai.onecore.core.orchestrator.OneCoreAccessibilityService
+import ai.onecore.core.orchestrator.TunTunAccessibilityService
 import ai.onecore.core.orchestrator.OpenCodeAdapter
 import ai.onecore.core.orchestrator.OrchestratorEvent
 import ai.onecore.core.vault.VaultRepository
@@ -702,18 +702,18 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                 return
             }
             lower.contains("read screen") || lower.contains("screen padho") || lower.contains("screen par kya") -> {
-                if (!OneCoreAccessibilityService.isEnabled()) {
+                if (!TunTunAccessibilityService.isEnabled()) {
                     transitionTo(IslandState.SPEAKING, "Accessibility Off", "Enable TunTun Voice Control")
                     speak("Screen padhne ke liye Android Accessibility me TunTun Voice Control on karein.")
                     return
                 }
-                val summary = OneCoreAccessibilityService.readScreenSummary().ifBlank { "Screen par koi readable text nahi mila." }
+                val summary = TunTunAccessibilityService.readScreenSummary().ifBlank { "Screen par koi readable text nahi mila." }
                 transitionTo(IslandState.SPEAKING, "Screen Summary", summary.take(80))
                 speak(summary.take(260))
                 return
             }
             lower == "back" || lower.contains("go back") || lower.contains("peeche jao") -> {
-                if (OneCoreAccessibilityService.performBack()) {
+                if (TunTunAccessibilityService.performBack()) {
                     transitionTo(IslandState.IDLE, "TunTun", "")
                 } else {
                     transitionTo(IslandState.SPEAKING, "Accessibility Off", "Enable TunTun Voice Control")
@@ -722,17 +722,17 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                 return
             }
             lower == "home" || lower.contains("go home") || lower.contains("home screen") -> {
-                OneCoreAccessibilityService.performHome()
+                TunTunAccessibilityService.performHome()
                 transitionTo(IslandState.IDLE, "TunTun", "")
                 return
             }
             lower.contains("notification") -> {
-                OneCoreAccessibilityService.openNotifications()
+                TunTunAccessibilityService.openNotifications()
                 transitionTo(IslandState.IDLE, "TunTun", "")
                 return
             }
             lower.contains("screenshot") -> {
-                if (OneCoreAccessibilityService.takeScreenshot()) {
+                if (TunTunAccessibilityService.takeScreenshot()) {
                     transitionTo(IslandState.SPEAKING, "Screenshot", "Captured")
                     speak("Screenshot le liya.")
                 } else {
@@ -773,14 +773,14 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
             }
         }
 
-        // 2. Explicit Agent / Chat forwarding commands -> dispatch to OneCore Agent
+        // 2. Explicit Agent / Chat forwarding commands -> dispatch to TunTun Agent
         val isAgentTask = listOf(
             "agent ko bhejo", "chat me bhejo", "chat mein bhejo", "send to agent", "send to chat",
             "setup karo", "bug report", "issue report", "codex", "hermes", "openclaw",
         ).any { lower.contains(it) }
 
         if (isAgentTask) {
-            dispatchCommandToOneCoreAgent(command)
+            dispatchCommandToTunTunAgent(command)
             transitionTo(IslandState.SPEAKING, "Sent to Agent", command)
             speak("Command TunTun agent ko bhej di hai.")
             return
@@ -803,7 +803,7 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun dispatchCommandToOneCoreAgent(command: String) {
+    private fun dispatchCommandToTunTunAgent(command: String) {
         val intent = Intent(DynamicIslandPrefs.ACTION_VOICE_AGENT_COMMAND)
             .setPackage(packageName)
             .putExtra(DynamicIslandPrefs.EXTRA_COMMAND, command)

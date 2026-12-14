@@ -1,6 +1,6 @@
 package ai.onecore.feature.chat
 
-import ai.onecore.core.design.OneCoreTokens
+import ai.onecore.core.design.TunTunTokens
 import ai.onecore.core.orchestrator.ManagedModuleId
 import ai.onecore.core.orchestrator.ManagedModuleInfo
 import ai.onecore.core.orchestrator.ModuleInstallState
@@ -89,7 +89,7 @@ fun WorkspaceSetupSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = OneCoreTokens.Radii.SheetTop,
+        shape = TunTunTokens.Radii.SheetTop,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -132,7 +132,7 @@ fun WorkspaceSetupSheet(
                 if (!allInstalled) {
                     Button(
                         onClick = onInstallAll,
-                        shape = OneCoreTokens.Radii.Pill,
+                        shape = TunTunTokens.Radii.Pill,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = Color(0xFF0A1410),
@@ -152,7 +152,7 @@ fun WorkspaceSetupSheet(
                     ModuleInstallState.NotInstalled -> info.module.subtitle
                 }
                 Surface(
-                    shape = OneCoreTokens.Radii.Card,
+                    shape = TunTunTokens.Radii.Card,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
@@ -296,7 +296,7 @@ private fun PermissionRow(
 ) {
     Surface(
         onClick = { if (!granted) onClick() },
-        shape = OneCoreTokens.Radii.Card,
+        shape = TunTunTokens.Radii.Card,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -316,7 +316,7 @@ private fun PermissionRow(
                     Text("Granted", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
             } else {
-                Surface(shape = OneCoreTokens.Radii.Pill, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)) {
+                Surface(shape = TunTunTokens.Radii.Pill, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)) {
                     Text(
                         text = "Allow",
                         style = MaterialTheme.typography.labelMedium,

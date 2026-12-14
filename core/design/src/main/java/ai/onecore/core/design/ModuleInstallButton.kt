@@ -34,7 +34,7 @@ fun ModuleInstallAction(
                 CircularProgressIndicator(
                     progress = { downloadProgress.coerceIn(0.05f, 1f) },
                     modifier = Modifier.size(28.dp),
-                    color = OneCoreTokens.Colors.Mint,
+                    color = TunTunTokens.Colors.Mint,
                     trackColor = MaterialTheme.colorScheme.outlineVariant,
                     strokeWidth = 3.dp,
                     strokeCap = StrokeCap.Round,
@@ -45,7 +45,7 @@ fun ModuleInstallAction(
             Box(modifier = modifier.size(34.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(28.dp),
-                    color = OneCoreTokens.Colors.Mint,
+                    color = TunTunTokens.Colors.Mint,
                     trackColor = MaterialTheme.colorScheme.outlineVariant,
                     strokeWidth = 3.dp,
                     strokeCap = StrokeCap.Round,
@@ -55,9 +55,9 @@ fun ModuleInstallAction(
         isInstalled && updateAvailable -> {
             Button(
                 onClick = onInstallOrUpdate,
-                shape = OneCoreTokens.Radii.Pill,
+                shape = TunTunTokens.Radii.Pill,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = OneCoreTokens.Colors.Mint),
+                colors = ButtonDefaults.buttonColors(containerColor = TunTunTokens.Colors.Mint),
                 modifier = modifier,
             ) {
                 Text("Update", style = MaterialTheme.typography.labelMedium)
@@ -67,14 +67,14 @@ fun ModuleInstallAction(
             Icon(
                 imageVector = Icons.Rounded.CheckCircle,
                 contentDescription = "Installed",
-                tint = OneCoreTokens.Colors.Mint,
+                tint = TunTunTokens.Colors.Mint,
                 modifier = modifier.size(22.dp),
             )
         }
         else -> {
             OutlinedButton(
                 onClick = onInstallOrUpdate,
-                shape = OneCoreTokens.Radii.Pill,
+                shape = TunTunTokens.Radii.Pill,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 modifier = modifier,
             ) {

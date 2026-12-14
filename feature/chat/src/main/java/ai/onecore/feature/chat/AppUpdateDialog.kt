@@ -34,9 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import ai.onecore.core.design.OneCoreTokens
+import ai.onecore.core.design.TunTunTokens
 import ai.onecore.core.orchestrator.AppReleaseInfo
-import ai.onecore.core.orchestrator.OneCoreAppUpdater
+import ai.onecore.core.orchestrator.TunTunAppUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
@@ -69,7 +69,7 @@ internal fun AppUpdateDialog(
     }
 
     fun tryInstallCached(apkFile: File) {
-        val error = OneCoreAppUpdater.launchInstall(context, apkFile)
+        val error = TunTunAppUpdater.launchInstall(context, apkFile)
         onDownloadPctChange(null)
         if (error == null) {
             onDismiss()
@@ -93,7 +93,7 @@ internal fun AppUpdateDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
-                        shape = OneCoreTokens.Radii.Pill,
+                        shape = TunTunTokens.Radii.Pill,
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                     ) {
                         Text(
@@ -144,7 +144,7 @@ internal fun AppUpdateDialog(
                 }
                 if (cachedApk != null && downloadPct == null) {
                     Surface(
-                        shape = OneCoreTokens.Radii.Card,
+                        shape = TunTunTokens.Radii.Card,
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth(),
@@ -198,7 +198,7 @@ internal fun AppUpdateDialog(
                     }
                     onDownloadPctChange(0)
                     scope.launch {
-                        val apkFile = OneCoreAppUpdater.downloadApk(context, release) { pct ->
+                        val apkFile = TunTunAppUpdater.downloadApk(context, release) { pct ->
                             onDownloadPctChange(pct)
                         }
                         if (apkFile != null && apkFile.exists()) {
