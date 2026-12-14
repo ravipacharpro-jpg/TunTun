@@ -114,6 +114,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.play.services.ads)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
 }
 
 val buildTunTunBridge by tasks.registering(Exec::class) {

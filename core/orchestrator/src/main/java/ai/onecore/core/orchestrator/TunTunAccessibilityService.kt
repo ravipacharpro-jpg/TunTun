@@ -12,13 +12,34 @@ import java.lang.ref.WeakReference
  */
 class TunTunAccessibilityService : AccessibilityService() {
 
+    private var lastPairNotifyMs = 0L
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instanceRef = WeakReference(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Passive listener — only inspects active window on demand when user asks.
+        // When the user opens Wireless Debugging -> "Pair device with pairing code",
+        // surface TunTun's notification automatically, like AntiGem does, so they can
+        // type the code straight into the app without hunting for the button.
+        val pkg = event?.packageName?.toString().orEmpty()
+        if (!pkg.contains("settings", ignoreCase = true)) return
+        val text = buildString {
+            event?.text?.forEach { append(it).append(' ') }
+            append(event?.contentDescription?.toString().orEmpty())
+        }
+        if (!text.contains("pair", ignoreCase = true)) return
+        val now = System.currentTimeMillis()
+        if (now - lastPairNotifyMs < 20_000L) return
+        lastPairNotifyMs = now
+        val code = Regex("\\b\\d{6}\\b").find(text)?.value
+        val message = if (code != null) {
+            "Pairing code $code detected — tap to send it to TunTun."
+        } else {
+            "Enter the 6-digit Wireless Debugging pairing code here."
+        }
+        TunTunAdbPairManager.startDiscoveryAndNotification(applicationContext, message)
     }
 
     override fun onInterrupt() {

@@ -11,6 +11,7 @@ import ai.onecore.core.orchestrator.ModuleInstallState
 import ai.onecore.core.orchestrator.TunTunAccessibilityService
 import ai.onecore.core.orchestrator.TunTunAdbPairManager
 import ai.onecore.core.orchestrator.TunTunDiagnostics
+import ai.onecore.core.orchestrator.TunTunShizuku
 import ai.onecore.core.vault.CapabilityManifest
 import ai.onecore.core.vault.VaultRepository
 import android.content.Intent
@@ -1648,6 +1649,31 @@ private fun AiAgentsSection(
         onPrimaryClick = { onSelectAgent(AgentKind.OPENCODE) },
         secondaryLabel = if (openCodeInstalled) "Models" else "Install",
         onSecondaryClick = { if (openCodeInstalled) onOpenModels() else onOpenModules() },
+    )
+
+    AgentIntegrationCard(
+        icon = Icons.Rounded.Language,
+        title = "Shizuku (ADB without Wi-Fi)",
+        subtitle = "For devices without Wi-Fi. Enable Shizuku once via USB/root, then shell-level ADB works without pairing.",
+        statusText = when {
+            TunTunShizuku.isReady() -> "Ready"
+            TunTunShizuku.isInstalled() -> "Permission required"
+            else -> "Shizuku not installed"
+        },
+        statusPositive = TunTunShizuku.isReady(),
+        isSelected = false,
+        primaryLabel = if (TunTunShizuku.isReady()) "Ready" else "Grant permission",
+        primaryEnabled = !TunTunShizuku.isReady(),
+        onPrimaryClick = { TunTunShizuku.requestPermission() },
+        secondaryLabel = "Open Shizuku",
+        onSecondaryClick = {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=moe.shizuku.privileged.api"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        },
     )
 
 }

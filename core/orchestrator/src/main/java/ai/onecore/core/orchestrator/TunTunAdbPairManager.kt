@@ -34,9 +34,12 @@ object TunTunAdbPairManager {
     private var pairListener: NsdManager.DiscoveryListener? = null
     private var connectListener: NsdManager.DiscoveryListener? = null
 
-    fun startDiscoveryAndNotification(context: Context) {
+    fun startDiscoveryAndNotification(
+        context: Context,
+        message: String = "Enter 6-digit Wireless Debugging pairing code",
+    ) {
         startDiscovery(context.applicationContext)
-        showPairingNotification(context.applicationContext, "Enter 6-digit Wireless Debugging pairing code")
+        showPairingNotification(context.applicationContext, message)
     }
 
     fun startDiscovery(context: Context) {
