@@ -39,6 +39,8 @@ data class AgentStep(
     val title: String,
     val detail: String,
     val state: TaskStepState,
+    /** 0 = ran before the reply text, 1 = started after text had already arrived. */
+    val phase: Int = 0,
 )
 
 data class ChatMessage(

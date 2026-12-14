@@ -1103,7 +1103,17 @@ fun TunTunChatScreen(
                         }
                         is OrchestratorEvent.StepUpdate -> {
                             val idx = liveSteps.indexOfFirst { it.id == event.step.id }
-                            if (idx >= 0) liveSteps[idx] = event.step else liveSteps.add(event.step)
+                            // Keep each step in the same phase it first appeared in: tools that ran
+                            // before any text stay above the reply, later ones appear below it.
+                            val phase = if (idx >= 0) {
+                                liveSteps[idx].phase
+                            } else if (streamingText.isNotBlank()) {
+                                1
+                            } else {
+                                0
+                            }
+                            val step = event.step.copy(phase = phase)
+                            if (idx >= 0) liveSteps[idx] = step else liveSteps.add(step)
                         }
                         is OrchestratorEvent.ContentDelta -> {
                             // A run can produce several assistant blocks. The orchestrator normally sends the
@@ -1148,16 +1158,24 @@ fun TunTunChatScreen(
                         is OrchestratorEvent.Completed -> {
                             pendingQuestion = null
                             questionSending = false
+                            // Carry the phase each step had on screen into the stored message, so
+                            // before/after-text cards keep their order after the live feed disappears.
+                            val trackedSteps = liveSteps.toList()
                             liveSteps.clear()
                             val streamed = streamingText.trim()
                             streamingText = ""
                             imageGenProgress = null
                             activeRemoteSessionId = null
                             // Never drop text that was already on screen if the final message arrives empty.
-                            val finalMessage = if (event.finalMessage.text.isBlank() && streamed.isNotBlank()) {
+                            val baseMessage = if (event.finalMessage.text.isBlank() && streamed.isNotBlank()) {
                                 event.finalMessage.copy(text = streamed)
                             } else {
                                 event.finalMessage
+                            }
+                            val finalMessage = if (trackedSteps.isNotEmpty()) {
+                                baseMessage.copy(steps = trackedSteps)
+                            } else {
+                                baseMessage
                             }
                             messages.add(finalMessage)
                             resolvedHistoryRepo.saveSession(sessionIdForRun, activeAgent, messages.toList(), customAgentId = activeCustomAgent?.id)
@@ -1171,7 +1189,14 @@ fun TunTunChatScreen(
                     // Keep whatever the model already streamed instead of dropping it on a broken stream.
                     val partial = streamingText.trim()
                     if (partial.isNotBlank()) {
-                        messages.add(ChatMessage(isUser = false, agent = activeAgent, text = partial))
+                        messages.add(
+                            ChatMessage(
+                                isUser = false,
+                                agent = activeAgent,
+                                text = partial,
+                                steps = liveSteps.toList(),
+                            )
+                        )
                         resolvedHistoryRepo.saveSession(sessionIdForRun, activeAgent, messages.toList(), customAgentId = activeCustomAgent?.id)
                     }
                     streamingText = ""
@@ -2116,11 +2141,11 @@ fun TunTunChatScreen(
                                 }
                             }
                         }
-                        // Live command cards stay ABOVE the streaming answer, so they never
-                        // jump from above the reply to below it when text starts arriving.
-                        if (imageGenProgress == null && liveSteps.isNotEmpty()) {
-                            item(key = "live-steps") {
-                                AgentStepsCard(steps = liveSteps.toList(), isLive = true)
+                        // Commands that ran before the reply stay above it; commands started
+                        // after text arrived form a new group below it (OpenCode/AntiGem order).
+                        if (imageGenProgress == null && liveSteps.any { it.phase == 0 }) {
+                            item(key = "live-steps-before") {
+                                AgentStepsCard(steps = liveSteps.filter { it.phase == 0 }, isLive = true)
                             }
                         }
                         if (displayedStreamText.isNotBlank()) {
@@ -2132,6 +2157,11 @@ fun TunTunChatScreen(
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     },
                                 )
+                            }
+                        }
+                        if (imageGenProgress == null && liveSteps.any { it.phase == 1 }) {
+                            item(key = "live-steps-after") {
+                                AgentStepsCard(steps = liveSteps.filter { it.phase == 1 }, isLive = true)
                             }
                         }
                         if (queuedPrompts.isNotEmpty()) {
@@ -3318,10 +3348,9 @@ private fun MessageBubble(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (msg.isUser) Alignment.End else Alignment.Start,
     ) {
-        // Tool/command cards stay ABOVE the answer they produced, like AntiGem:
-        // they never jump from above the reply to below it when the text streams in.
-        if (!msg.isUser && msg.steps.isNotEmpty()) {
-            AgentStepsCard(steps = msg.steps)
+        // Tools that ran before this text stay directly above it (OpenCode order).
+        if (!msg.isUser && msg.steps.any { it.phase == 0 }) {
+            AgentStepsCard(steps = msg.steps.filter { it.phase == 0 })
             Spacer(modifier = Modifier.height(6.dp))
         }
         if (msg.isUser) {
@@ -3415,6 +3444,11 @@ private fun MessageBubble(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
                 richOpenCodeMode = msg.agent == AgentKind.OPENCODE,
             )
+        }
+        // Commands started after this text form a new group below it.
+        if (!msg.isUser && msg.steps.any { it.phase == 1 }) {
+            Spacer(modifier = Modifier.height(6.dp))
+            AgentStepsCard(steps = msg.steps.filter { it.phase == 1 })
         }
         if (!msg.isUser && msg.attachmentPaths.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))
