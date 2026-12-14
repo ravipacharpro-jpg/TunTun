@@ -1817,6 +1817,57 @@ fun TunTunChatScreen(
                         },
                         onStop = ::stopCurrentGeneration,
                         onSend = ::sendCurrentMessage,
+                        // Keep the question box pinned above the composer. Inside the chat list it
+                        // was pushed down on every streamed token and looked like it was vibrating.
+                        questionContent = {
+                            PendingQuestionSlot(
+                                question = pendingQuestion,
+                                isSending = questionSending,
+                                errorText = questionError,
+                                onAnswer = { q, answers ->
+                                    questionSending = true
+                                    questionError = null
+                                    scope.launch {
+                                        runCatching { orchestrator.answerQuestion(q, answers) }
+                                            .onFailure { questionError = it.message ?: "Could not send the answer" }
+                                            .onSuccess {
+                                                if (pendingQuestion?.formId == q.formId) pendingQuestion = null
+                                                val summary = questionAnswerSummary(q, answers)
+                                                if (summary.isNotBlank()) {
+                                                    messages.add(ChatMessage(isUser = true, agent = activeAgent, text = summary))
+                                                    runCatching {
+                                                        resolvedHistoryRepo.saveSession(
+                                                            currentSessionId,
+                                                            activeAgent,
+                                                            messages.toList(),
+                                                            customAgentId = activeCustomAgent?.id,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        questionSending = false
+                                    }
+                                },
+                                onSkip = { q ->
+                                    questionSending = true
+                                    questionError = null
+                                    scope.launch {
+                                        runCatching { orchestrator.cancelQuestion(q) }
+                                        if (pendingQuestion?.formId == q.formId) pendingQuestion = null
+                                        messages.add(ChatMessage(isUser = true, agent = activeAgent, text = "Skipped the question"))
+                                        runCatching {
+                                            resolvedHistoryRepo.saveSession(
+                                                currentSessionId,
+                                                activeAgent,
+                                                messages.toList(),
+                                                customAgentId = activeCustomAgent?.id,
+                                            )
+                                        }
+                                        questionSending = false
+                                    }
+                                },
+                            )
+                        },
                     )
             },
         ) { padding ->
@@ -1911,49 +1962,6 @@ fun TunTunChatScreen(
                         Box(modifier = Modifier.fillMaxSize()) {
                         val recentUserIndices = remember(messages.size) {
                             messages.indices.filter { messages[it].isUser }.takeLast(3).toSet()
-                        }
-                        // Question answers live in the chat stream, like AntiGem's inline question cards.
-                        val onQuestionAnswer: (PendingQuestion, Map<String, Any?>) -> Unit = { q, answers ->
-                            questionSending = true
-                            questionError = null
-                            scope.launch {
-                                runCatching { orchestrator.answerQuestion(q, answers) }
-                                    .onFailure { questionError = it.message ?: "Could not send the answer" }
-                                    .onSuccess {
-                                        if (pendingQuestion?.formId == q.formId) pendingQuestion = null
-                                        val summary = questionAnswerSummary(q, answers)
-                                        if (summary.isNotBlank()) {
-                                            messages.add(ChatMessage(isUser = true, agent = activeAgent, text = summary))
-                                            runCatching {
-                                                resolvedHistoryRepo.saveSession(
-                                                    currentSessionId,
-                                                    activeAgent,
-                                                    messages.toList(),
-                                                    customAgentId = activeCustomAgent?.id,
-                                                )
-                                            }
-                                        }
-                                    }
-                                questionSending = false
-                            }
-                        }
-                        val onQuestionSkip: (PendingQuestion) -> Unit = { q ->
-                            questionSending = true
-                            questionError = null
-                            scope.launch {
-                                runCatching { orchestrator.cancelQuestion(q) }
-                                if (pendingQuestion?.formId == q.formId) pendingQuestion = null
-                                messages.add(ChatMessage(isUser = true, agent = activeAgent, text = "Skipped the question"))
-                                runCatching {
-                                    resolvedHistoryRepo.saveSession(
-                                        currentSessionId,
-                                        activeAgent,
-                                        messages.toList(),
-                                        customAgentId = activeCustomAgent?.id,
-                                    )
-                                }
-                                questionSending = false
-                            }
                         }
                         LazyColumn(
                             state = listState,
@@ -2115,18 +2123,6 @@ fun TunTunChatScreen(
                         if (imageGenProgress == null) {
                             items(liveSteps.size, key = { sIdx -> "live-step-${liveSteps[sIdx].id}" }) { sIdx ->
                                 AgentStepCard(step = liveSteps[sIdx], isLive = true)
-                            }
-                        }
-                        // AntiGem shows question forms inline, right after the agent's message.
-                        if (pendingQuestion != null) {
-                            item(key = "question-${pendingQuestion!!.formId}") {
-                                PendingQuestionSlot(
-                                    question = pendingQuestion,
-                                    isSending = questionSending,
-                                    errorText = questionError,
-                                    onAnswer = onQuestionAnswer,
-                                    onSkip = onQuestionSkip,
-                                )
                             }
                         }
                         if (queuedPrompts.isNotEmpty()) {
