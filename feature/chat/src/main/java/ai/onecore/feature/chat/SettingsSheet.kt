@@ -1585,19 +1585,8 @@ private fun AiAgentsSection(
     var accountStoreTick by remember { mutableStateOf(0) }
     var signingInAgent by remember { mutableStateOf<AgentKind?>(null) }
 
-    var agyEmail by remember { mutableStateOf("") }
-    var agyBridgeAccounts by remember { mutableStateOf(listOf<String>()) }
-    var codexInstalled by remember { mutableStateOf(false) }
-    var codexEmail by remember { mutableStateOf("") }
-
     suspend fun refreshStatus() {
         loading = true
-        val agyStatus = fetchBridgeAuthStatus(context, AgentKind.ANTIGRAVITY)
-        agyEmail = agyStatus.accountEmail
-        agyBridgeAccounts = fetchBridgeAgyAccounts(context)
-        val codexStatus = fetchBridgeAuthStatus(context, AgentKind.CODEX)
-        codexInstalled = codexStatus.cliInstalled
-        codexEmail = codexStatus.accountEmail
         loading = false
     }
 
@@ -1620,17 +1609,6 @@ private fun AiAgentsSection(
 
     val openCodeInstalled = moduleInfos.firstOrNull { it.module == ManagedModuleId.OPENCODE }?.state is ModuleInstallState.Installed
     val openAiConnected = manifest.providers.any { it.provider.equals("openai", ignoreCase = true) && it.isConnected }
-
-    val codexAccounts = remember(accountStoreTick) { CloudAgentAccountStore.listAccounts(context, "codex") }
-    val codexActive = remember(accountStoreTick) { CloudAgentAccountStore.activeAccount(context, "codex") }
-    val agyAccounts = remember(agyBridgeAccounts, agyEmail) {
-        val list = agyBridgeAccounts.toMutableList()
-        if (agyEmail.isNotBlank() && !list.any { it.equals(agyEmail, ignoreCase = true) }) {
-            list.add(0, agyEmail)
-        }
-        list
-    }
-    val agyActive = agyEmail
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1670,91 +1648,6 @@ private fun AiAgentsSection(
         onPrimaryClick = { onSelectAgent(AgentKind.OPENCODE) },
         secondaryLabel = if (openCodeInstalled) "Models" else "Install",
         onSecondaryClick = { if (openCodeInstalled) onOpenModels() else onOpenModules() },
-    )
-
-    AgentIntegrationCard(
-        icon = Icons.Rounded.Code,
-        title = "OpenAI Codex",
-        subtitle = "Native TunTun chat via Codex local bridge (/api/codex) with 1-click Sign-In",
-        statusText = when {
-            codexEmail.isNotBlank() -> codexEmail
-            openAiConnected -> "API Key Connected"
-            codexInstalled -> "Sign in Required"
-            else -> "Sign in Required"
-        },
-        statusPositive = codexEmail.isNotBlank() || openAiConnected,
-        isSelected = activeAgent == AgentKind.CODEX,
-        accounts = codexAccounts,
-        activeAccount = codexEmail.ifBlank { codexActive },
-        onSwitchAccount = { acct ->
-            CloudAgentAccountStore.switchAccount(context, "codex", acct)
-            accountStoreTick++
-            scope.launch {
-                launchDirectBrowserSignIn(context, AgentKind.CODEX) { actionStatus = it }
-                refreshStatus()
-            }
-        },
-        onAddAccount = {
-            scope.launch {
-                launchDirectBrowserSignIn(context, AgentKind.CODEX) { actionStatus = it }
-                refreshStatus()
-            }
-        },
-        primaryLabel = if (activeAgent == AgentKind.CODEX) "Active in Chat" else "Use Codex",
-        primaryEnabled = activeAgent != AgentKind.CODEX,
-        onPrimaryClick = { onSelectAgent(AgentKind.CODEX) },
-        secondaryLabel = if (signingInAgent == AgentKind.CODEX) "Opening Chrome..." else "Sign in",
-        secondaryBusy = signingInAgent == AgentKind.CODEX,
-        onSecondaryClick = {
-            if (signingInAgent == null) {
-                signingInAgent = AgentKind.CODEX
-                scope.launch {
-                    launchDirectBrowserSignIn(context, AgentKind.CODEX) { actionStatus = it }
-                    signingInAgent = null
-                    refreshStatus()
-                }
-            }
-        },
-    )
-
-    AgentIntegrationCard(
-        icon = Icons.Rounded.Hub,
-        title = "Google Antigravity",
-        subtitle = "Native TunTun chat via AGY Hub (port ${BridgeProcessManager.HUB_PORT}) with 1-click Gmail Sign-In",
-        statusText = if (agyEmail.isNotBlank()) agyEmail else "Sign in Required",
-        statusPositive = agyEmail.isNotBlank(),
-        isSelected = activeAgent == AgentKind.ANTIGRAVITY,
-        accounts = agyAccounts,
-        activeAccount = agyEmail,
-        onSwitchAccount = { acct ->
-            scope.launch {
-                actionStatus = "Switching Antigravity account to $acct..."
-                val ok = switchBridgeAgyAccount(context, acct)
-                actionStatus = if (ok) "Switched to $acct" else "Could not switch to $acct. Sign in again."
-                refreshStatus()
-            }
-        },
-        onAddAccount = {
-            scope.launch {
-                launchDirectBrowserSignIn(context, AgentKind.ANTIGRAVITY) { actionStatus = it }
-                refreshStatus()
-            }
-        },
-        primaryLabel = if (activeAgent == AgentKind.ANTIGRAVITY) "Active in Chat" else "Use Antigravity",
-        primaryEnabled = activeAgent != AgentKind.ANTIGRAVITY,
-        onPrimaryClick = { onSelectAgent(AgentKind.ANTIGRAVITY) },
-        secondaryLabel = if (signingInAgent == AgentKind.ANTIGRAVITY) "Opening Chrome..." else "Sign in",
-        secondaryBusy = signingInAgent == AgentKind.ANTIGRAVITY,
-        onSecondaryClick = {
-            if (signingInAgent == null) {
-                signingInAgent = AgentKind.ANTIGRAVITY
-                scope.launch {
-                    launchDirectBrowserSignIn(context, AgentKind.ANTIGRAVITY) { actionStatus = it }
-                    signingInAgent = null
-                    refreshStatus()
-                }
-            }
-        },
     )
 
 }

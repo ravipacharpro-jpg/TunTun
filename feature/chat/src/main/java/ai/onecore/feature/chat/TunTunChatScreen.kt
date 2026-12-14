@@ -447,6 +447,17 @@ fun TunTunChatScreen(
     var customAgents by remember { mutableStateOf(customAgentManager.loadAgents()) }
     var activeCustomAgent by remember { mutableStateOf<CustomAgentProfile?>(null) }
 
+    // Shared text from other apps / tuntun:// links fills the composer instead of getting lost.
+    LaunchedEffect(Unit) {
+        val sharePrefs = context.getSharedPreferences("tuntun_prefs", Context.MODE_PRIVATE)
+        val shared = sharePrefs.getString("pending_share_text", null)
+        if (!shared.isNullOrBlank()) {
+            input = TextFieldValue(shared)
+            sharePrefs.edit().remove("pending_share_text").apply()
+            runCatching { composerFocus.requestFocus() }
+        }
+    }
+
     val uiPrefs = remember(context) { context.getSharedPreferences("onecore_ui", android.content.Context.MODE_PRIVATE) }
     var chatFontScale by remember { mutableFloatStateOf(uiPrefs.getFloat("font_scale", 1.0f)) }
     var themeMode by remember { mutableStateOf(uiPrefs.getString("theme_mode", "default") ?: "default") }
@@ -825,12 +836,6 @@ fun TunTunChatScreen(
         scope.launch {
             when {
                 activeCustomAgent != null -> {}
-                forAgent == AgentKind.CODEX -> {
-                    availableModels = fetchCodexModels(context)
-                }
-                forAgent == AgentKind.ANTIGRAVITY -> {
-                    availableModels = fetchAgyModels(context)
-                }
                 else -> {
                     val m = BridgeCatalog.fetchOpenCodeModels(bridge)
                     if (m.isNotEmpty()) {
@@ -1232,6 +1237,29 @@ fun TunTunChatScreen(
 
     fun showToast(message: String) {
         android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    fun exportChatMarkdown() {
+        if (messages.isEmpty()) {
+            showToast("Nothing to export yet")
+            return
+        }
+        val markdown = buildString {
+            append("# TunTun chat export\n\n")
+            messages.forEach { m ->
+                append("## ").append(if (m.isUser) "You" else m.agent.displayName).append("\n\n")
+                append(m.text.trim()).append("\n\n")
+            }
+        }
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/markdown"
+            putExtra(Intent.EXTRA_SUBJECT, "TunTun chat export")
+            putExtra(Intent.EXTRA_TEXT, markdown)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(share, "Export chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { showToast("No app available to share text") }
     }
 
     fun openSettings(category: String? = null) {
@@ -1730,6 +1758,7 @@ fun TunTunChatScreen(
                         onNewChat = {
                             startNewChat()
                         },
+                        onExportChat = { exportChatMarkdown() },
                     )
                     val topUpdate = pendingAppUpdate
                     if (topUpdate != null) {
@@ -2760,6 +2789,7 @@ private fun TunTunTopBar(
     onOpenModels: () -> Unit,
     onOpenCustomLogin: () -> Unit = {},
     onNewChat: () -> Unit,
+    onExportChat: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)) {
         Column(modifier = Modifier.statusBarsPadding()) {
@@ -2769,6 +2799,9 @@ private fun TunTunTopBar(
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(onClick = onExportChat) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Export chat")
+                }
                 IconButton(onClick = onOpenMenu) {
                     Icon(Icons.Rounded.Menu, contentDescription = "Menu")
                 }
@@ -2789,11 +2822,8 @@ private fun TunTunTopBar(
                                 text = if (activeCustomAgent != null) {
                                     selectedModel?.takeIf { it.providerId == "custom:${activeCustomAgent.id}" }?.displayName
                                         ?: activeCustomAgent.defaultModel.ifBlank { activeCustomAgent.displayName }
-                                } else if (activeAgent.supportsLocalBridgeOAuth()) {
-                                    selectedModel?.takeIf { it.providerId == activeAgent.id }?.displayName
-                                        ?: "${activeAgent.displayName} (Default)"
                                 } else {
-                                    selectedModel?.takeIf { !it.providerId.startsWith("custom:") && it.providerId != "codex" && it.providerId != "antigravity" }?.displayName
+                                    selectedModel?.takeIf { !it.providerId.startsWith("custom:") }?.displayName
                                         ?: "Big Pickle (Default)"
                                 },
                                 style = MaterialTheme.typography.labelLarge,

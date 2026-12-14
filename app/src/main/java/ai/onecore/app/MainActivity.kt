@@ -41,6 +41,19 @@ class MainActivity : ComponentActivity() {
         }.onFailure {
             Log.e("TunTunAds", "AdMob init failed (appId=${BuildConfig.ADMOB_APP_ID})", it)
         }
+        // Share-to-TunTun: text/links from any app (and tuntun:// links) land in the composer.
+        intent?.let { incoming ->
+            val shared = when (incoming.action) {
+                Intent.ACTION_SEND -> incoming.getStringExtra(Intent.EXTRA_TEXT)
+                Intent.ACTION_VIEW -> incoming.data?.toString()
+                else -> null
+            }?.takeIf { it.isNotBlank() }
+            if (shared != null) {
+                getSharedPreferences("tuntun_prefs", MODE_PRIVATE).edit()
+                    .putString("pending_share_text", shared.take(12000))
+                    .apply()
+            }
+        }
         enableEdgeToEdge()
         setContent {
             val vault = remember { VaultRepository(applicationContext) }
