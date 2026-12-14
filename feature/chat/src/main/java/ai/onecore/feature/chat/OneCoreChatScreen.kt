@@ -27,6 +27,7 @@ import ai.onecore.core.orchestrator.OpenCodeIntegration
 import ai.onecore.core.orchestrator.OrchestratorEvent
 import ai.onecore.core.orchestrator.PendingQuestion
 import ai.onecore.core.orchestrator.QuestionOption
+import ai.onecore.core.orchestrator.SharedInputRepository
 import ai.onecore.core.orchestrator.TaskStepState
 import ai.onecore.core.vault.CapabilityManifest
 import ai.onecore.core.vault.GitHubSignInSheet
@@ -185,6 +186,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -646,6 +648,23 @@ fun OneCoreChatScreen(
     val galleryPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris -> importSelectedUris(uris) }
+
+    // Content shared from another app lands straight in the composer.
+    val pendingShare by SharedInputRepository.pending.collectAsState()
+    LaunchedEffect(pendingShare) {
+        val shared = pendingShare ?: return@LaunchedEffect
+        if (shared.text.isNotBlank()) {
+            val merged = if (input.text.isBlank()) {
+                shared.text
+            } else {
+                "${input.text}\n\n${shared.text}"
+            }
+            input = TextFieldValue(text = merged, selection = TextRange(merged.length))
+        }
+        if (shared.uris.isNotEmpty()) importSelectedUris(shared.uris)
+        SharedInputRepository.consume()
+        composerFocus.requestFocus()
+    }
 
     var isVoiceListening by remember { mutableStateOf(false) }
     var voiceRms by remember { mutableFloatStateOf(0f) }
@@ -1732,6 +1751,9 @@ fun OneCoreChatScreen(
                             startNewChat()
                         },
                     )
+                    if (isRunning) {
+                        WorkingStatusBanner(steps = liveSteps.toList(), streamText = displayedStreamText)
+                    }
                     val topUpdate = pendingAppUpdate
                     if (topUpdate != null) {
                         val readyFile = cachedUpdateApk?.takeIf { it.exists() }
@@ -2765,6 +2787,117 @@ fun OneCoreChatScreen(
                 snippetRepo.save(snippets)
             },
         )
+    }
+}
+
+/** Little running character for the busy banner: bobbing body with alternating legs. */
+@Composable
+private fun WorkingCharacter() {
+    val motion = rememberInfiniteTransition(label = "working_runner")
+    val swing by motion.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(260), RepeatMode.Reverse),
+        label = "runner_legs",
+    )
+    val bob by motion.animateFloat(
+        initialValue = 0f,
+        targetValue = -3f,
+        animationSpec = infiniteRepeatable(tween(260), RepeatMode.Reverse),
+        label = "runner_bob",
+    )
+    val color = MaterialTheme.colorScheme.primary
+    Canvas(modifier = Modifier.size(26.dp)) {
+        val cx = size.width / 2f
+        val baseY = size.height * 0.70f + bob
+        drawCircle(color = color, radius = size.minDimension * 0.13f, center = Offset(cx, baseY - size.height * 0.42f))
+        drawLine(
+            color = color, strokeWidth = 2.dp.toPx(),
+            start = Offset(cx, baseY - size.height * 0.28f), end = Offset(cx, baseY),
+        )
+        val step = size.width * 0.16f * swing
+        drawLine(
+            color = color, strokeWidth = 2.dp.toPx(),
+            start = Offset(cx, baseY), end = Offset(cx + step, baseY + size.height * 0.16f),
+        )
+        drawLine(
+            color = color, strokeWidth = 2.dp.toPx(),
+            start = Offset(cx, baseY), end = Offset(cx - step, baseY + size.height * 0.16f),
+        )
+    }
+}
+
+/**
+ * Always-visible busy banner under the top bar. Background work (tool calls, searches, file
+ * edits) produces no streamed text for long stretches, which used to look like a stalled chat.
+ */
+@Composable
+private fun WorkingStatusBanner(steps: List<AgentStep>, streamText: String) {
+    val pulse = rememberInfiniteTransition(label = "working_status")
+    val pulseAlpha by pulse.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.7f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "working_status_alpha",
+    )
+    val latest = steps.lastOrNull()
+    val status = when {
+        streamText.isNotBlank() -> "Writing reply..."
+        latest != null -> {
+            val title = latest.title.lowercase()
+            when {
+                "read" in title || "inspect" in title || "find" in title || "open" in title -> "Reading files..."
+                "search" in title || "web" in title || "grep" in title || "browse" in title -> "Searching..."
+                "edit" in title || "write" in title || "patch" in title || "apply" in title -> "Writing code..."
+                "run" in title || "shell" in title || "test" in title || "command" in title -> "Running commands..."
+                "think" in title || "plan" in title || "reason" in title -> "Thinking..."
+                else -> latest.title.ifBlank { "Working..." }
+            }
+        }
+        else -> "Thinking..."
+    }
+    val doneCount = steps.count {
+        it.state.name.equals("done", ignoreCase = true) || it.state.name.equals("success", ignoreCase = true)
+    }
+    Surface(
+        shape = OneCoreTokens.Radii.Pill,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f + pulseAlpha * 0.4f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 3.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WorkingCharacter()
+            Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val detail = latest?.detail?.trim().orEmpty()
+                if (detail.isNotBlank()) {
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (steps.isNotEmpty()) {
+                Text(
+                    text = "$doneCount/${steps.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
