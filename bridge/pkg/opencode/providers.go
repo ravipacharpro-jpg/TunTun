@@ -42,11 +42,14 @@ type CustomModel struct {
 }
 
 type CustomProvider struct {
-	ID      string            `json:"id"`
-	Name    string            `json:"name"`
-	Kind    string            `json:"kind"`
-	BaseURL string            `json:"base_url"`
-	APIKey  string            `json:"api_key,omitempty"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	BaseURL string `json:"base_url"`
+	APIKey  string `json:"api_key,omitempty"`
+	// NoAuth marks an anonymous gateway: OpenCode must not send an Authorization header.
+	// Writing apiKey:"none" here makes keyless gateways answer 401 INVALID_TOKEN.
+	NoAuth  bool              `json:"no_auth,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
 	Models  []CustomModel     `json:"models"`
 }
@@ -60,6 +63,64 @@ type publicProvider struct {
 }
 
 func (m *Manager) providersPath() string { return filepath.Join(m.dataDir(), "custom_providers.json") }
+
+// defaultKeylessProviders are anonymous (no key, no sign-in) free gateways bundled with the app.
+// They are merged into the generated OpenCode config only — not into the saved custom list — so a
+// fresh install can run a coding agent for free while the user's own provider list stays clean and
+// editable. Quotas are per exit IP; the several lanes act as fallbacks for one another.
+func defaultKeylessProviders() []CustomProvider {
+	return []CustomProvider{
+		{
+			ID: "kilo-free", Name: "Kilo Gateway (Free)", Kind: KindOpenAI,
+			BaseURL: "https://api.kilo.ai/api/gateway",
+			Models:  kiloFreeModels(),
+		},
+		{
+			ID: "freeai", Name: "free.ai (free)", Kind: KindOpenAI,
+			BaseURL: "https://api.free.ai/v1",
+			Models: []CustomModel{
+				{ID: "qwen-coder", Name: "Qwen4 35B Coder (free.ai)"},
+				{ID: "qwen3-coder", Name: "Qwen3 Coder (free.ai)"},
+				{ID: "mistral", Name: "Qwen4 35B Mistral (free.ai)"},
+				{ID: "qwen3-8b", Name: "Qwen3 8B (free.ai)"},
+				{ID: "qwen7b", Name: "Qwen 7B (free.ai)"},
+				{ID: "deepseek-r1", Name: "DeepSeek R1 Thinking (free.ai)"},
+				{ID: "deepseek-r1-7b", Name: "DeepSeek R1 7B Thinking (free.ai)"},
+			},
+		},
+		{
+			ID: "ovh-free", Name: "OVHcloud AI Endpoints (free)", Kind: KindOpenAI,
+			BaseURL: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+			Models: []CustomModel{
+				{ID: "DeepSeek-V4.1-Flash-1017", Name: "DeepSeek V4.1 Flash (OVH)"},
+				{ID: "Qwen3.8-27B", Name: "Qwen3.8 27B (OVH)"},
+				{ID: "Qwen3.5-397B-A17B", Name: "Qwen3.5 397B (OVH)"},
+				{ID: "gpt-oss-20b", Name: "GPT-OSS 20B (OVH)"},
+				{ID: "gemma-4-26b-a4b", Name: "Gemma 4 26B (OVH)"},
+				{ID: "Meta-Llama-3_3-70B-Instruct", Name: "Llama 3.3 70B (OVH)"},
+				{ID: "nemotron3-omni-30b", Name: "Nemotron 3 Omni 30B (OVH)"},
+			},
+		},
+		{
+			ID: "vireonix", Name: "Vireonix (free, 1M ctx)", Kind: KindOpenAI,
+			BaseURL: "https://vireonix.ai/v1",
+			Models:  []CustomModel{{ID: "auto", Name: "Vireonix Auto (1M ctx)"}},
+		},
+		{
+			ID: "llm7", Name: "LLM7 (free, shared quota)", Kind: KindOpenAI,
+			BaseURL: "https://api.llm7.io/v1",
+			Models:  []CustomModel{{ID: "default", Name: "LLM7 Default (free)"}},
+		},
+		{
+			ID: "pollinations", Name: "Pollinations (free, slow)", Kind: KindOpenAI,
+			BaseURL: "https://text.pollinations.ai/openai",
+			Models: []CustomModel{
+				{ID: "openai-fast", Name: "Pollinations openai-fast"},
+				{ID: "openai", Name: "Pollinations openai"},
+			},
+		},
+	}
+}
 
 func (m *Manager) loadProviders() ([]CustomProvider, error) {
 	data, err := os.ReadFile(m.providersPath())
@@ -115,6 +176,30 @@ func (m *Manager) writeConfig() error {
 		}
 	}
 	providers := map[string]interface{}{}
+	// Bundled anonymous gateways go into the generated config only, never into the saved list.
+	// No apiKey in settings, so OpenCode sends no Authorization header to these keyless lanes.
+	for _, p := range defaultKeylessProviders() {
+		mdList := p.Models
+		if p.ID == "kilo-free" {
+			// Live zero-cost catalog, refreshed in the background; bundled list while offline.
+			mdList = m.loadFreeModels()
+		}
+		models := map[string]interface{}{}
+		for _, md := range mdList {
+			models[md.ID] = map[string]interface{}{
+				"name": md.Name,
+				"capabilities": map[string]interface{}{
+					"tools": true, "input": []string{"text"}, "output": []string{"text"},
+				},
+			}
+		}
+		providers[p.ID] = map[string]interface{}{
+			"name":     p.Name,
+			"package":  "@opencode/ai/providers/openai-compatible",
+			"settings": map[string]interface{}{"baseURL": strings.TrimRight(p.BaseURL, "/")},
+			"models":   models,
+		}
+	}
 	for _, p := range list {
 		pkg := "@opencode/ai/providers/openai-compatible"
 		if p.Kind == KindAnthropic {
@@ -123,10 +208,14 @@ func (m *Manager) writeConfig() error {
 			pkg = "@opencode/ai/providers/openai-compatible/responses"
 		}
 		settings := map[string]interface{}{"baseURL": strings.TrimRight(p.BaseURL, "/")}
-		if p.APIKey != "" {
+		switch {
+		case p.APIKey != "":
+			// Explicit key wins. Local servers (Ollama, LM Studio) take no real key but the
+			// SDK wants one, so a blank key falls back to "none" below.
 			settings["apiKey"] = p.APIKey
-		} else {
-			// local servers (Ollama, LM Studio) take no key, but the SDK wants one
+		case p.NoAuth:
+			// Anonymous gateway: no apiKey at all, so OpenCode sends no Authorization header.
+		default:
 			settings["apiKey"] = "none"
 		}
 		models := map[string]interface{}{}
@@ -177,7 +266,13 @@ func (m *Manager) writeConfig() error {
 	if !lmstudioTaken {
 		providers["lmstudio"] = map[string]interface{}{"settings": map[string]interface{}{"baseURL": ""}}
 	}
-	cfg := map[string]interface{}{"$schema": "https://opencode.ai/config.json", "providers": providers}
+	// A new session must start on a zero-cost model. Without an explicit default OpenCode
+	// falls back to the newest available model, which can be a paid one when free-only is off.
+	cfg := map[string]interface{}{
+		"$schema":   "https://opencode.ai/config.json",
+		"model":     "opencode/hy4-flash-free",
+		"providers": providers,
+	}
 	if !lmstudioTaken {
 		cfg["disabled_providers"] = []string{"lmstudio"}
 	}
@@ -198,6 +293,23 @@ func (m *Manager) writeConfig() error {
 	for _, kind := range []string{"skill", "mcp"} {
 		for _, id := range m.loadTurnedOff(kind) {
 			policies = append(policies, map[string]string{"action": kind + ".use", "resource": id, "effect": "deny"})
+		}
+	}
+	if m.freeOnlyEnabled() {
+		// Deny every provider, then allow back only the zero-cost lanes. A paid key can no
+		// longer be spent by accident; /api/opencode/free-only turns this off.
+		policies = append(policies, map[string]string{"action": "provider.use", "resource": "*", "effect": "deny"})
+		allowed := map[string]bool{"opencode": true}
+		for _, p := range defaultKeylessProviders() {
+			allowed[p.ID] = true
+		}
+		for _, p := range list {
+			if p.NoAuth {
+				allowed[p.ID] = true
+			}
+		}
+		for id := range allowed {
+			policies = append(policies, map[string]string{"action": "provider.use", "resource": id, "effect": "allow"})
 		}
 	}
 	if len(policies) > 0 {

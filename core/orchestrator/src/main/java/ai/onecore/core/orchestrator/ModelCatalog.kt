@@ -71,7 +71,12 @@ object BridgeCatalog {
             val name = m.optString("name").ifBlank { mid }
             val costArr = m.optJSONArray("cost")
             val firstCost = costArr?.optJSONObject(0)
-            val isFree = pid == "opencode" || mid.contains("free", ignoreCase = true) ||
+            // Bundled anonymous gateways have no price metadata and their ids do not all
+            // contain "free" — mark them free so the picker shows the FREE badge.
+            val bundledKeyless = setOf(
+                "kilo-free", "freeai", "ovh-free", "vireonix", "llm7", "pollinations"
+            )
+            val isFree = pid == "opencode" || pid in bundledKeyless || mid.contains("free", ignoreCase = true) ||
                 (firstCost != null && firstCost.optDouble("input", 1.0) == 0.0 && firstCost.optDouble("output", 1.0) == 0.0)
             val supportsReasoning = m.optJSONObject("compatibility")?.has("reasoningField") == true ||
                 m.optJSONObject("capabilities")?.optBoolean("reasoning", false) == true

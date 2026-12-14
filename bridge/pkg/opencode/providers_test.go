@@ -297,6 +297,10 @@ func TestResponsesProviderKind(t *testing.T) {
 func TestCrewAgentsAndServerGoIntoTheConfig(t *testing.T) {
 	home := t.TempDir()
 	m := NewManager(home, home, "")
+	// This test checks the crew/skill policies only; free-only adds provider policies on top.
+	if err := writePrivate(m.freeOnlyPath(), freeOnlySetting{Enabled: false}); err != nil {
+		t.Fatal(err)
+	}
 	doJSON(t, m, http.MethodPut, "/api/opencode/mcp/notes_mcp", `{"type":"remote","url":"http://127.0.0.1:1/notes"}`)
 	if err := m.setTurnedOff(t.Context(), "skill", "pdf", true); err != nil {
 		t.Fatal(err)

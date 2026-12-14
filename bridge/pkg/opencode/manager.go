@@ -408,6 +408,15 @@ func (m *Manager) start() error {
 			if resp.StatusCode == http.StatusOK {
 				// what its sessions wait for and how their runs end, for the app's notifications (attention.go)
 				go m.watchEvents(port, password, exited)
+				// Free model ids rotate every few days. Refresh the keyless gateway's
+				// zero-cost catalog in the background and reload the config on a change.
+				go func() {
+					if m.refreshFreeModels(context.Background()) {
+						if err := m.writeConfig(); err == nil {
+							m.reloadQuietly(context.Background())
+						}
+					}
+				}()
 				return nil
 			}
 		}
@@ -523,6 +532,8 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.handleMcp(w, r, strings.Trim(strings.TrimPrefix(path, "/mcp"), "/"))
 	case path == "/cli/job" || strings.HasPrefix(path, "/cli/"):
 		m.handleInstall(w, r, strings.TrimPrefix(path, "/cli/"))
+	case path == "/free-only" && (r.Method == http.MethodGet || r.Method == http.MethodPut):
+		m.handleFreeOnly(w, r)
 	case path == "/custom-providers/fetch-models" && r.Method == http.MethodPost:
 		m.handleFetchModels(w, r)
 	case path == "/custom-providers" || strings.HasPrefix(path, "/custom-providers/"):
