@@ -1042,7 +1042,14 @@ fun TunTunChatScreen(
             // Freeze the in-flight answer before the new user bubble so the order stays
             // reply -> user -> next reply (never user -> old reply continuing underneath).
             if (streamingText.isNotBlank()) {
-                messages.add(ChatMessage(isUser = false, agent = activeAgent, text = streamingText.trim()))
+                messages.add(
+                    ChatMessage(
+                        isUser = false,
+                        agent = activeAgent,
+                        text = streamingText.trim(),
+                        steps = liveSteps.toList(),
+                    )
+                )
                 streamingText = ""
                 liveSteps.clear()
             }
@@ -2159,7 +2166,12 @@ fun TunTunChatScreen(
                                 )
                             }
                         }
-                        if (imageGenProgress == null && liveSteps.any { it.phase == 1 }) {
+                        // Wait until the reply is actually visible before showing the post-text
+                        // command group. Otherwise it renders right under the user bubble first
+                        // and gets pushed down when the streamed text appears above it.
+                        if (imageGenProgress == null && displayedStreamText.isNotBlank() &&
+                            liveSteps.any { it.phase == 1 }
+                        ) {
                             item(key = "live-steps-after") {
                                 AgentStepsCard(steps = liveSteps.filter { it.phase == 1 }, isLive = true)
                             }
@@ -3645,7 +3657,7 @@ private fun AgentStepsCard(steps: List<AgentStep>, isLive: Boolean = false) {
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isLive) "Agent actions · running" else "Agent actions",
+                        text = if (isLive && anyRunning) "Agent actions · running" else "Agent actions",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
