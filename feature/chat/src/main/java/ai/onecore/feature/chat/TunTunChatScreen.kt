@@ -10,6 +10,7 @@ import ai.onecore.core.orchestrator.BridgeCatalog
 import ai.onecore.core.orchestrator.BridgeProcessManager
 import ai.onecore.core.orchestrator.ChatHistoryRepository
 import ai.onecore.core.orchestrator.ChatMessage
+import ai.onecore.core.orchestrator.ChatSegment
 import ai.onecore.core.orchestrator.ChatSessionSummary
 import ai.onecore.core.orchestrator.CustomAgentManager
 import ai.onecore.core.orchestrator.CustomAgentProfile
@@ -418,6 +419,7 @@ fun TunTunChatScreen(
     val composerFocus = remember { FocusRequester() }
     val messages = remember { mutableStateListOf<ChatMessage>() }
     val liveSteps = remember { mutableStateListOf<AgentStep>() }
+    val liveSegments = remember { mutableStateListOf<ChatSegment>() }
     var isRunning by remember { mutableStateOf(false) }
     var streamingText by remember { mutableStateOf("") }
     var displayedStreamText by remember { mutableStateOf("") }
@@ -976,6 +978,7 @@ fun TunTunChatScreen(
         editingIndex = null
         messages.clear()
         liveSteps.clear()
+        liveSegments.clear()
         queuedPrompts.clear()
         pendingQuestion = null
         questionSending = false
@@ -991,6 +994,7 @@ fun TunTunChatScreen(
             messages.clear()
             messages.addAll(loaded)
             liveSteps.clear()
+            liveSegments.clear()
             streamingText = ""
             displayedStreamText = ""
             pendingQuestion = null
@@ -1014,13 +1018,22 @@ fun TunTunChatScreen(
         activeRunJob = null
         orchestrator.abortSession(activeRemoteSessionId)
         activeRemoteSessionId = null
-        if (streamingText.isNotBlank()) {
-            messages.add(ChatMessage(isUser = false, agent = activeAgent, text = streamingText))
+        if (streamingText.isNotBlank() || liveSegments.isNotEmpty()) {
+            messages.add(
+                ChatMessage(
+                    isUser = false,
+                    agent = activeAgent,
+                    text = streamingText,
+                    steps = liveSteps.toList(),
+                    segments = liveSegments.toList(),
+                )
+            )
             val sid = currentSessionId
             scope.launch { resolvedHistoryRepo.saveSession(sid, activeAgent, messages.toList()) }
         }
         streamingText = ""
         liveSteps.clear()
+        liveSegments.clear()
         pendingQuestion = null
         questionSending = false
         questionError = null
@@ -1051,17 +1064,19 @@ fun TunTunChatScreen(
         if (isRunning && !alreadyAddedToChat) {
             // Freeze the in-flight answer before the new user bubble so the order stays
             // reply -> user -> next reply (never user -> old reply continuing underneath).
-            if (streamingText.isNotBlank()) {
+            if (streamingText.isNotBlank() || liveSegments.isNotEmpty()) {
                 messages.add(
                     ChatMessage(
                         isUser = false,
                         agent = activeAgent,
                         text = streamingText.trim(),
                         steps = liveSteps.toList(),
+                        segments = liveSegments.toList(),
                     )
                 )
                 streamingText = ""
                 liveSteps.clear()
+                liveSegments.clear()
             }
             // AntiGem-style steering: a message typed mid-run goes straight into the live OpenCode
             // session (delivered before the next model call) instead of waiting in a local queue.
@@ -1092,6 +1107,7 @@ fun TunTunChatScreen(
             messages.add(ChatMessage(isUser = true, agent = activeAgent, text = displayPrompt, imagePath = userImagePath))
         }
         liveSteps.clear()
+        liveSegments.clear()
         streamingText = ""
         activeRemoteSessionId = null
         isRunning = true
@@ -1149,6 +1165,10 @@ fun TunTunChatScreen(
                                 }
                             }
                         }
+                        is OrchestratorEvent.TimelineUpdate -> {
+                            liveSegments.clear()
+                            liveSegments.addAll(event.segments)
+                        }
                         is OrchestratorEvent.ImageProgress -> {
                             imageGenProgress = event.percent to event.status
                         }
@@ -1178,7 +1198,9 @@ fun TunTunChatScreen(
                             // Carry the phase each step had on screen into the stored message, so
                             // before/after-text cards keep their order after the live feed disappears.
                             val trackedSteps = liveSteps.toList()
+                            val trackedSegments = liveSegments.toList()
                             liveSteps.clear()
+                            liveSegments.clear()
                             val streamed = streamingText.trim()
                             streamingText = ""
                             imageGenProgress = null
@@ -1189,11 +1211,10 @@ fun TunTunChatScreen(
                             } else {
                                 event.finalMessage
                             }
-                            val finalMessage = if (trackedSteps.isNotEmpty()) {
-                                baseMessage.copy(steps = trackedSteps)
-                            } else {
-                                baseMessage
-                            }
+                            val finalMessage = baseMessage.copy(
+                                steps = if (baseMessage.steps.isEmpty() && trackedSteps.isNotEmpty()) trackedSteps else baseMessage.steps,
+                                segments = if (baseMessage.segments.isEmpty() && trackedSegments.isNotEmpty()) trackedSegments else baseMessage.segments,
+                            )
                             messages.add(finalMessage)
                             resolvedHistoryRepo.saveSession(sessionIdForRun, activeAgent, messages.toList(), customAgentId = activeCustomAgent?.id)
                             isRunning = false
@@ -1205,13 +1226,14 @@ fun TunTunChatScreen(
                 } catch (t: Throwable) {
                     // Keep whatever the model already streamed instead of dropping it on a broken stream.
                     val partial = streamingText.trim()
-                    if (partial.isNotBlank()) {
+                    if (partial.isNotBlank() || liveSegments.isNotEmpty()) {
                         messages.add(
                             ChatMessage(
                                 isUser = false,
                                 agent = activeAgent,
                                 text = partial,
                                 steps = liveSteps.toList(),
+                                segments = liveSegments.toList(),
                             )
                         )
                         resolvedHistoryRepo.saveSession(sessionIdForRun, activeAgent, messages.toList(), customAgentId = activeCustomAgent?.id)
@@ -1224,6 +1246,7 @@ fun TunTunChatScreen(
             } finally {
                 TunTunAgentService.start(context, "OpenCode Workspace active")
                 liveSteps.clear()
+                liveSegments.clear()
                 isRunning = false
                 imageGenProgress = null
                 activeRemoteSessionId = null
@@ -2111,7 +2134,7 @@ fun TunTunChatScreen(
                                 val (pct, statusText) = imageGenProgress!!
                                 ImageGenerationProgressCard(percent = pct, status = statusText)
                             }
-                        } else if (isRunning && displayedStreamText.isBlank() && liveSteps.isEmpty()) {
+                        } else if (isRunning && displayedStreamText.isBlank() && liveSteps.isEmpty() && liveSegments.isEmpty()) {
                             item(key = "typing-pill") {
                                 val lastUserPrompt = messages.lastOrNull { it.isUser }?.text.orEmpty().lowercase()
                                 val ackText = when {
@@ -2182,22 +2205,41 @@ fun TunTunChatScreen(
                                 }
                             }
                         }
-                        // Commands that ran before the reply stay above it; commands started
-                        // after text arrived form a new group below it (OpenCode/AntiGem order).
-                        if (imageGenProgress == null && liveSteps.any { it.phase == 0 }) {
-                            item(key = "live-steps-before") {
-                                AgentStepsCard(steps = liveSteps.filter { it.phase == 0 }, isLive = true)
+                        if (imageGenProgress == null && liveSegments.isNotEmpty()) {
+                            items(liveSegments.size, key = { idx -> "live-seg-$idx" }) { idx ->
+                                when (val seg = liveSegments[idx]) {
+                                    is ChatSegment.Steps -> {
+                                        AgentStepsCard(steps = seg.steps, isLive = true)
+                                    }
+                                    is ChatSegment.Text -> {
+                                        MessageBubble(
+                                            msg = ChatMessage(isUser = false, agent = activeAgent, text = seg.text),
+                                            onCopy = {
+                                                clipboard.setText(AnnotatedString(seg.text))
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            },
+                                        )
+                                    }
+                                }
                             }
-                        }
-                        if (displayedStreamText.isNotBlank()) {
-                            item(key = "streaming-bubble") {
-                                MessageBubble(
-                                    msg = ChatMessage(isUser = false, agent = activeAgent, text = displayedStreamText),
-                                    onCopy = {
-                                        clipboard.setText(AnnotatedString(streamingText.ifBlank { displayedStreamText }))
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    },
-                                )
+                        } else {
+                            // Commands that ran before the reply stay above it; commands started
+                            // after text arrived form a new group below it (OpenCode/AntiGem order).
+                            if (imageGenProgress == null && liveSteps.any { it.phase == 0 }) {
+                                item(key = "live-steps-before") {
+                                    AgentStepsCard(steps = liveSteps.filter { it.phase == 0 }, isLive = true)
+                                }
+                            }
+                            if (displayedStreamText.isNotBlank()) {
+                                item(key = "streaming-bubble") {
+                                    MessageBubble(
+                                        msg = ChatMessage(isUser = false, agent = activeAgent, text = displayedStreamText),
+                                        onCopy = {
+                                            clipboard.setText(AnnotatedString(streamingText.ifBlank { displayedStreamText }))
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        },
+                                    )
+                                }
                             }
                         }
                         // Post-text commands are only shown on the finished message, never live.
@@ -3388,73 +3430,11 @@ private fun MessageBubble(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (msg.isUser) Alignment.End else Alignment.Start,
     ) {
-        // Tools that ran before this text stay directly above it (OpenCode order).
-        if (!msg.isUser && msg.steps.any { it.phase == 0 }) {
-            AgentStepsCard(steps = msg.steps.filter { it.phase == 0 })
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-        if (msg.isUser) {
-            Surface(
-                onClick = { showUserActions = !showUserActions },
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
-                modifier = Modifier.widthIn(max = 320.dp),
-            ) {
-                val userBmp = remember(msg.imagePath) {
-                    msg.imagePath?.let { path ->
-                        runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
-                    }
+        if (!msg.isUser && msg.segments.isNotEmpty()) {
+            if (!msg.imagePath.isNullOrBlank()) {
+                val bmp = remember(msg.imagePath) {
+                    runCatching { BitmapFactory.decodeFile(msg.imagePath)?.asImageBitmap() }.getOrNull()
                 }
-                if (userBmp != null) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Image(
-                            bitmap = userBmp,
-                            contentDescription = "Attached photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 220.dp)
-                                .clip(TunTunTokens.Radii.Card),
-                        )
-                        if (msg.text.isNotBlank()) {
-                            Text(
-                                text = msg.text,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                } else {
-                    Text(
-                        text = msg.text,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                    )
-                }
-            }
-            val sentAt = formatMessageTime(msg.timestampMs)
-            if (sentAt.isNotBlank()) {
-                Text(
-                    text = sentAt,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(top = 3.dp, end = 4.dp),
-                )
-            }
-        } else if (!msg.imagePath.isNullOrBlank()) {
-            val bmp = remember(msg.imagePath) {
-                runCatching { BitmapFactory.decodeFile(msg.imagePath)?.asImageBitmap() }.getOrNull()
-            }
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
                 if (bmp != null) {
                     Image(
                         bitmap = bmp,
@@ -3465,30 +3445,124 @@ private fun MessageBubble(
                             .heightIn(max = 260.dp)
                             .clip(TunTunTokens.Radii.Card),
                     )
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
-                if (msg.text.isNotBlank()) {
-                    TunTunMarkdownText(
-                        markdown = msg.text,
+            }
+            msg.segments.forEachIndexed { idx, seg ->
+                if (idx > 0) Spacer(modifier = Modifier.height(6.dp))
+                when (seg) {
+                    is ChatSegment.Steps -> AgentStepsCard(steps = seg.steps)
+                    is ChatSegment.Text -> TunTunMarkdownText(
+                        markdown = seg.text,
                         textColor = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
                         richOpenCodeMode = msg.agent == AgentKind.OPENCODE,
                     )
                 }
             }
         } else {
-            // Messages are always shown in full: the old "Show more / Show less" row was
-            // confusing and hid the end of long answers under a card.
-            TunTunMarkdownText(
-                markdown = msg.text,
-                textColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
-                richOpenCodeMode = msg.agent == AgentKind.OPENCODE,
-            )
-        }
-        // Commands started after this text form a new group below it.
-        if (!msg.isUser && msg.steps.any { it.phase == 1 }) {
-            Spacer(modifier = Modifier.height(6.dp))
-            AgentStepsCard(steps = msg.steps.filter { it.phase == 1 })
+            // Tools that ran before this text stay directly above it (OpenCode order).
+            if (!msg.isUser && msg.steps.any { it.phase == 0 }) {
+                AgentStepsCard(steps = msg.steps.filter { it.phase == 0 })
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+            if (msg.isUser) {
+                Surface(
+                    onClick = { showUserActions = !showUserActions },
+                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                    modifier = Modifier.widthIn(max = 320.dp),
+                ) {
+                    val userBmp = remember(msg.imagePath) {
+                        msg.imagePath?.let { path ->
+                            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+                        }
+                    }
+                    if (userBmp != null) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Image(
+                                bitmap = userBmp,
+                                contentDescription = "Attached photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                                    .clip(TunTunTokens.Radii.Card),
+                            )
+                            if (msg.text.isNotBlank()) {
+                                Text(
+                                    text = msg.text,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = msg.text,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        )
+                    }
+                }
+                val sentAt = formatMessageTime(msg.timestampMs)
+                if (sentAt.isNotBlank()) {
+                    Text(
+                        text = sentAt,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(top = 3.dp, end = 4.dp),
+                    )
+                }
+            } else if (!msg.imagePath.isNullOrBlank()) {
+                val bmp = remember(msg.imagePath) {
+                    runCatching { BitmapFactory.decodeFile(msg.imagePath)?.asImageBitmap() }.getOrNull()
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = msg.text,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .clip(TunTunTokens.Radii.Card),
+                        )
+                    }
+                    if (msg.text.isNotBlank()) {
+                        TunTunMarkdownText(
+                            markdown = msg.text,
+                            textColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
+                            richOpenCodeMode = msg.agent == AgentKind.OPENCODE,
+                        )
+                    }
+                }
+            } else {
+                // Messages are always shown in full: the old "Show more / Show less" row was
+                // confusing and hid the end of long answers under a card.
+                TunTunMarkdownText(
+                    markdown = msg.text,
+                    textColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
+                    richOpenCodeMode = msg.agent == AgentKind.OPENCODE,
+                )
+            }
+            // Commands started after this text form a new group below it.
+            if (!msg.isUser && msg.steps.any { it.phase == 1 }) {
+                Spacer(modifier = Modifier.height(6.dp))
+                AgentStepsCard(steps = msg.steps.filter { it.phase == 1 })
+            }
         }
         if (!msg.isUser && msg.attachmentPaths.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))

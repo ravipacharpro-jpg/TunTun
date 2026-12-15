@@ -54,7 +54,48 @@ class ChatHistoryRepository(context: Context) {
                         for (j in 0 until stepsArr.length()) {
                             val s = stepsArr.optJSONObject(j) ?: continue
                             val st = runCatching { TaskStepState.valueOf(s.optString("state")) }.getOrDefault(TaskStepState.COMPLETED)
-                            add(AgentStep(id = s.optString("id"), title = s.optString("title"), detail = s.optString("detail"), state = st))
+                            add(
+                                AgentStep(
+                                    id = s.optString("id"),
+                                    title = s.optString("title"),
+                                    detail = s.optString("detail"),
+                                    state = st,
+                                    phase = s.optInt("phase", 0),
+                                )
+                            )
+                        }
+                    }
+                }
+                val segsArr = o.optJSONArray("segments")
+                val segments = buildList {
+                    if (segsArr != null) {
+                        for (j in 0 until segsArr.length()) {
+                            val seg = segsArr.optJSONObject(j) ?: continue
+                            when (seg.optString("type")) {
+                                "text" -> {
+                                    val t = seg.optString("text")
+                                    if (t.isNotBlank()) add(ChatSegment.Text(t))
+                                }
+                                "steps" -> {
+                                    val arrSteps = seg.optJSONArray("steps") ?: continue
+                                    val segSteps = buildList {
+                                        for (k in 0 until arrSteps.length()) {
+                                            val s = arrSteps.optJSONObject(k) ?: continue
+                                            val st = runCatching { TaskStepState.valueOf(s.optString("state")) }.getOrDefault(TaskStepState.COMPLETED)
+                                            add(
+                                                AgentStep(
+                                                    id = s.optString("id"),
+                                                    title = s.optString("title"),
+                                                    detail = s.optString("detail"),
+                                                    state = st,
+                                                    phase = s.optInt("phase", 0),
+                                                )
+                                            )
+                                        }
+                                    }
+                                    if (segSteps.isNotEmpty()) add(ChatSegment.Steps(segSteps))
+                                }
+                            }
                         }
                     }
                 }
@@ -73,6 +114,7 @@ class ChatHistoryRepository(context: Context) {
                             }
                         } ?: emptyList(),
                         steps = steps,
+                        segments = segments,
                         timestampMs = o.optLong("timestampMs", System.currentTimeMillis()),
                     )
                 )
@@ -99,7 +141,36 @@ class ChatHistoryRepository(context: Context) {
                         .put("title", s.title)
                         .put("detail", s.detail)
                         .put("state", s.state.name)
+                        .put("phase", s.phase)
                 )
+            }
+            val segsArr = JSONArray()
+            m.segments.forEach { seg ->
+                when (seg) {
+                    is ChatSegment.Text -> segsArr.put(
+                        JSONObject()
+                            .put("type", "text")
+                            .put("text", seg.text)
+                    )
+                    is ChatSegment.Steps -> {
+                        val sArr = JSONArray()
+                        seg.steps.forEach { s ->
+                            sArr.put(
+                                JSONObject()
+                                    .put("id", s.id)
+                                    .put("title", s.title)
+                                    .put("detail", s.detail)
+                                    .put("state", s.state.name)
+                                    .put("phase", s.phase)
+                            )
+                        }
+                        segsArr.put(
+                            JSONObject()
+                                .put("type", "steps")
+                                .put("steps", sArr)
+                        )
+                    }
+                }
             }
             arr.put(
                 JSONObject()
@@ -110,6 +181,7 @@ class ChatHistoryRepository(context: Context) {
                     .put("imagePath", m.imagePath ?: "")
                     .put("attachmentPaths", JSONArray(m.attachmentPaths))
                     .put("steps", stepsArr)
+                    .put("segments", segsArr)
                     .put("timestampMs", m.timestampMs)
             )
         }

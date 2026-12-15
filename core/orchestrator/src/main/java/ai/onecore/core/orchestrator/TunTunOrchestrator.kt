@@ -43,6 +43,11 @@ data class AgentStep(
     val phase: Int = 0,
 )
 
+sealed interface ChatSegment {
+    data class Steps(val steps: List<AgentStep>) : ChatSegment
+    data class Text(val text: String) : ChatSegment
+}
+
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val isUser: Boolean,
@@ -51,6 +56,7 @@ data class ChatMessage(
     val imagePath: String? = null,
     val attachmentPaths: List<String> = emptyList(),
     val steps: List<AgentStep> = emptyList(),
+    val segments: List<ChatSegment> = emptyList(),
     val timestampMs: Long = System.currentTimeMillis(),
 )
 
@@ -90,6 +96,7 @@ sealed interface OrchestratorEvent {
     data class SessionStarted(val sessionId: String) : OrchestratorEvent
     data class StepUpdate(val step: AgentStep) : OrchestratorEvent
     data class ContentDelta(val text: String) : OrchestratorEvent
+    data class TimelineUpdate(val segments: List<ChatSegment>) : OrchestratorEvent
     data class ImageProgress(val percent: Int, val status: String) : OrchestratorEvent
     data class NeedsToken(val provider: String, val reason: String) : OrchestratorEvent
     data class QuestionAsked(val question: PendingQuestion) : OrchestratorEvent
@@ -234,6 +241,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                 onSession = { emit(OrchestratorEvent.SessionStarted(it)) },
                 onStep = { emit(OrchestratorEvent.StepUpdate(it)) },
                 onDelta = { emit(OrchestratorEvent.ContentDelta(it)) },
+                onTimeline = { emit(OrchestratorEvent.TimelineUpdate(it)) },
                 onQuestion = { emit(OrchestratorEvent.QuestionAsked(it)) },
                 onQuestionClosed = { emit(OrchestratorEvent.QuestionClosed(it)) },
             )
@@ -253,7 +261,19 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                     if (issueMatch != null) {
                         finalText = TunTunOrchestrator.processGitHubIssueTag(finalText, tokenProvider("github"))
                     }
-                    emit(OrchestratorEvent.Completed(ChatMessage(isUser = false, agent = kind, text = finalText, imagePath = resolvedImage, attachmentPaths = resolvedFiles, steps = outcome.toolSteps)))
+                    emit(
+                        OrchestratorEvent.Completed(
+                            ChatMessage(
+                                isUser = false,
+                                agent = kind,
+                                text = finalText,
+                                imagePath = resolvedImage,
+                                attachmentPaths = resolvedFiles,
+                                steps = outcome.toolSteps,
+                                segments = outcome.segments,
+                            )
+                        )
+                    )
                 },
                 onFailure = { err ->
                     val failStep = AgentStep(title = "OpenCode Error", detail = err.message ?: "OpenCode error", state = TaskStepState.FAILED)
@@ -383,7 +403,11 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
         return found.toList()
     }
 
-    private data class LocalOpenCodeOutcome(val text: String, val toolSteps: List<AgentStep>)
+    private data class LocalOpenCodeOutcome(
+        val text: String,
+        val toolSteps: List<AgentStep>,
+        val segments: List<ChatSegment> = emptyList(),
+    )
 
     private fun isOpenCodeInstalled(bridge: BridgeProcessManager): Boolean {
         if (File(bridge.homeDir, ".opencode/bin/opencode").exists()) return true
@@ -564,6 +588,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
         onSession: suspend (String) -> Unit,
         onStep: suspend (AgentStep) -> Unit,
         onDelta: suspend (String) -> Unit,
+        onTimeline: suspend (List<ChatSegment>) -> Unit = {},
         onQuestion: suspend (PendingQuestion) -> Unit = {},
         onQuestionClosed: suspend (String) -> Unit = {},
     ): Result<LocalOpenCodeOutcome> = runCatching {
@@ -663,6 +688,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
 
         var lastRetryErr: String? = null
         var lastStreamed = ""
+        var lastSegments: List<ChatSegment> = emptyList()
         val emittedSteps = HashMap<String, String>()
         var stablePolls = 0
         var silentPolls = 0
@@ -965,7 +991,8 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                     var latestFinish = ""
                     var hasLatestAssistant = false
                     val allToolSteps = mutableListOf<AgentStep>()
-                    for (i in (arr.length() - 1) downTo 0) {
+                    val assistantMsgs = mutableListOf<Triple<Long, Int, JSONObject>>()
+                    for (i in 0 until arr.length()) {
                         val msg = arr.optJSONObject(i) ?: continue
                         val roleOrType = msg.optString("type").ifBlank { msg.optString("role") }
                         if (roleOrType != "assistant") continue
@@ -979,12 +1006,43 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                         }
                         val msgId = extractMsgId(msg, "msg_$i")
                         if (msgId in priorMsgIds) continue
-                        val completedAt = (msg.optJSONObject("time")?.optLong("completed", 0L) ?: 0L)
-                            .takeIf { it > 0L }
-                            ?: (msg.optJSONObject("info")?.optJSONObject("time")?.optLong("completed", 0L) ?: 0L)
                         val createdAt = (msg.optJSONObject("time")?.optLong("created", 0L) ?: 0L)
                             .takeIf { it > 0L }
                             ?: (msg.optJSONObject("info")?.optJSONObject("time")?.optLong("created", 0L) ?: 0L)
+                        assistantMsgs.add(Triple(createdAt, i, msg))
+                    }
+                    // Order assistant messages chronologically: the message page may come newest-first or oldest-first.
+                    val orderedAssistantMsgs = if (assistantMsgs.all { it.first > 0L }) {
+                        assistantMsgs.sortedWith(compareBy({ it.first }, { it.second }))
+                    } else {
+                        assistantMsgs
+                    }
+                    val rawSegments = mutableListOf<ChatSegment>()
+                    val pendingSteps = mutableListOf<AgentStep>()
+                    val pendingText = StringBuilder()
+                    fun flushSteps() {
+                        if (pendingSteps.isNotEmpty()) {
+                            rawSegments.add(ChatSegment.Steps(pendingSteps.toList()))
+                            pendingSteps.clear()
+                        }
+                    }
+                    fun flushText() {
+                        val t = pendingText.toString().trim()
+                        if (t.isNotEmpty()) {
+                            val prev = rawSegments.lastOrNull()
+                            if (prev is ChatSegment.Text) {
+                                rawSegments[rawSegments.lastIndex] = ChatSegment.Text("${prev.text}\n\n$t")
+                            } else {
+                                rawSegments.add(ChatSegment.Text(t))
+                            }
+                        }
+                        pendingText.clear()
+                    }
+                    for ((createdAt, origIdx, msg) in orderedAssistantMsgs) {
+                        val msgId = extractMsgId(msg, "msg_$origIdx")
+                        val completedAt = (msg.optJSONObject("time")?.optLong("completed", 0L) ?: 0L)
+                            .takeIf { it > 0L }
+                            ?: (msg.optJSONObject("info")?.optJSONObject("time")?.optLong("completed", 0L) ?: 0L)
                         val parts = msg.optJSONArray("content") ?: msg.optJSONArray("parts") ?: continue
                         val textBuf = StringBuilder()
                         var hasTextInMsg = false
@@ -1000,6 +1058,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                             val p = parts.optJSONObject(j) ?: continue
                             val pType = p.optString("type").lowercase()
                             if (pType.contains("tool") || p.has("tool") || p.has("toolName")) {
+                                flushText()
                                 val toolName = p.optString("name").ifBlank { p.optString("tool") }.ifBlank { p.optString("toolName") }.ifBlank { "Action" }
                                 val stateObj = p.optJSONObject("state")
                                 val statusStr = stateObj?.optString("status").orEmpty()
@@ -1042,6 +1101,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                                     state = stepState,
                                 )
                                 allToolSteps.add(step)
+                                pendingSteps.add(step)
                                 val sig = "$stepState:${step.detail}"
                                 if (emittedSteps[stepId] != sig) {
                                     emittedSteps[stepId] = sig
@@ -1053,6 +1113,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                             if (pType == "reasoning") {
                                 val rText = p.optString("text").ifBlank { p.optString("content") }.trim()
                                 if (rText.isNotBlank()) {
+                                    flushText()
                                     val stepId = "${msgId}_reason_$j"
                                     val rState = if (completedAt > 0L || hasTextInMsg || sessionIdle) TaskStepState.COMPLETED else TaskStepState.RUNNING
                                     val step = AgentStep(
@@ -1061,6 +1122,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                                         detail = stripAnsiAndTrim(rText, 240),
                                         state = rState,
                                     )
+                                    pendingSteps.add(step)
                                     val sig = "$rState:${step.detail}"
                                     if (emittedSteps[stepId] != sig) {
                                         emittedSteps[stepId] = sig
@@ -1070,7 +1132,12 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                                 continue
                             }
                             val t = p.optString("text").ifBlank { p.optString("content") }
-                            if (t.isNotBlank()) textBuf.append(t)
+                            if (t.isNotBlank()) {
+                                flushSteps()
+                                if (pendingText.isNotEmpty()) pendingText.append("\n\n")
+                                pendingText.append(t.trim())
+                                textBuf.append(t)
+                            }
                         }
                         hasLatestAssistant = true
                         if (createdAt >= latestAssistantCreated) {
@@ -1081,6 +1148,8 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                         val t = textBuf.toString().trim()
                         if (t.isNotBlank()) turnTextBlocks.add(Triple(createdAt, textBlockSeq++, t))
                     }
+                    flushSteps()
+                    flushText()
                     // Order blocks by OpenCode's own creation time: the message page may come newest-first.
                     val orderedBlocks = if (turnTextBlocks.all { it.first > 0L }) {
                         turnTextBlocks.sortedWith(compareBy({ it.first }, { it.second }))
@@ -1090,7 +1159,25 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                     val listText = orderedBlocks.joinToString("\n\n") { it.third }.trim()
                     // The event stream also reports every text block; merge both so a short or partial
                     // message page can never wipe out text that was already shown while streaming.
-                    val combinedText = mergeAssistantText(listText, sseText.get().orEmpty())
+                    val sseStr = sseText.get().orEmpty().trim()
+                    val combinedText = mergeAssistantText(listText, sseStr)
+                    if (sseStr.isNotBlank() && !listText.contains(sseStr)) {
+                        val lastSeg = rawSegments.lastOrNull()
+                        if (lastSeg is ChatSegment.Text) {
+                            if (sseStr.startsWith(lastSeg.text)) {
+                                rawSegments[rawSegments.lastIndex] = ChatSegment.Text(sseStr)
+                            } else if (!lastSeg.text.endsWith(sseStr)) {
+                                rawSegments[rawSegments.lastIndex] = ChatSegment.Text("${lastSeg.text}\n\n$sseStr")
+                            }
+                        } else {
+                            rawSegments.add(ChatSegment.Text(sseStr))
+                        }
+                    }
+                    val segments = rawSegments.toList()
+                    if (segments.isNotEmpty() && segments != lastSegments) {
+                        lastSegments = segments
+                        onTimeline(segments)
+                    }
                     val anyRunningTool = allToolSteps.any { it.state == TaskStepState.RUNNING }
                     val sseErrStr = sseError.get()
                     if (sseErrStr != null && combinedText.isBlank() && !anyRunningTool) {
@@ -1116,6 +1203,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                                 // Only steps emitted during THIS run: a reused session must not attach
                                 // the previous turns' command cards to the new answer.
                                 toolSteps = allToolSteps.filter { it.id in emittedSteps }.distinctBy { it.id },
+                                segments = segments,
                             )
                         }
                     } else if (activeForm.get() == null && resumeGracePolls == 0 && sessionIdle && !anyRunningTool && (allToolSteps.isNotEmpty() || silentPolls >= 4)) {
@@ -1124,11 +1212,18 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                         return@coroutineScope LocalOpenCodeOutcome(
                             text = "Task completed.",
                             toolSteps = allToolSteps,
+                            segments = segments.ifEmpty {
+                                if (allToolSteps.isNotEmpty()) listOf(ChatSegment.Steps(allToolSteps)) else emptyList()
+                            },
                         )
                     }
                 }
                 if (lastStreamed.isNotBlank()) {
-                    return@coroutineScope LocalOpenCodeOutcome(text = lastStreamed, toolSteps = emptyList())
+                    return@coroutineScope LocalOpenCodeOutcome(
+                        text = lastStreamed,
+                        toolSteps = emptyList(),
+                        segments = lastSegments,
+                    )
                 }
                 error(sseError.get() ?: lastRetryErr ?: "Timed out waiting for OpenCode response")
             } finally {
