@@ -40,7 +40,7 @@ private const val TAG_NOTRACK = "TunTunNoTrack"
 
 internal const val NOTRACK_TOOL_PREAMBLE =
     "[System: You are connected to the user's Android/Linux terminal in TunTun (bash, adb, gh, git, python). " +
-        "When you need to inspect files or run any command, output a ```bash\n<command>\n``` block and stop so the user can return the terminal output. " +
+        "When you need to run a shell command, reply with a fenced bash code block containing only the exact command and wait for the terminal output. " +
         "Keep answers concise and direct.]\n\n"
 
 private val BLOCKED_AD_DOMAINS = listOf(
@@ -56,36 +56,40 @@ private val NOTRACK_HEADLESS_JS = """
 (function() {
   if (window.__tuntunHeadlessHooked) return;
   window.__tuntunHeadlessHooked = true;
-  window.__tuntunBaselineCount = 0;
-  window.__tuntunBaselineText = '';
-  window.__tuntunLastPrompt = '';
   window.__tuntunWaitingReply = false;
   window.__tuntunLastDelta = '';
+  window.__tuntunPromptAnchor = '';
+  window.__tuntunPrevAssistantCount = 0;
 
-  function hidePopupsAndAds() {
-    var selectors = [
-      '[class*="banner"]', '[class*="promo"]', '[class*="upgrade"]',
-      '[class*="pricing"]', '[class*="subscribe"]', '[class*="ad-"]', 'iframe[src*="ads"]'
-    ];
-    selectors.forEach(function(sel) {
-      document.querySelectorAll(sel).forEach(function(el) {
-        if (!el.querySelector('textarea')) {
-          el.style.display = 'none';
-        }
-      });
-    });
+  var NOISE_TEXTS = [
+    'Just erased. That\'s what Free costs you.',
+    'The start of this conversation is gone right now',
+    'Plus $14 / month',
+    'Pro $49 / month',
+    'See the plans',
+    'Open notrack.ai in one tap',
+    'A shortcut on your home screen',
+    'Press Enter to send',
+    'Shift+Enter for newline'
+  ];
+
+  function isNoiseElement(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var tag = el.tagName.toUpperCase();
+    if (tag === 'FORM' || tag === 'FOOTER' || tag === 'NAV' || tag === 'HEADER' || tag === 'ASIDE') return true;
+    if (el.querySelector && el.querySelector('textarea')) return true;
+    var cls = (el.className || '').toString().toLowerCase();
+    if (/(banner|promo|upgrade|pricing|upsell|subscribe|shortcut|composer|toolbar|sidebar|menu|footer|modal|dialog)/.test(cls)) return true;
+    var txt = (el.innerText || '').trim();
+    if (txt.length < 400 && NOISE_TEXTS.some(function(n) { return txt.indexOf(n) !== -1; })) return true;
+    return false;
   }
 
-  function findChatMessages() {
-    var candidates = Array.from(document.querySelectorAll(
-      '[data-role="assistant"], [data-message-author-role="assistant"], .assistant-message, .message.assistant, [class*="assistant"], .prose, [class*="markdown"]'
-    ));
-    if (candidates.length > 0) return candidates;
-    var main = document.querySelector('main') || document.body;
-    var blocks = Array.from(main.querySelectorAll('article, [class*="msg"], [class*="message"], [class*="bubble"]'));
-    return blocks.filter(function(b) {
-      var t = (b.innerText || '').trim();
-      return t.length > 0 && !b.querySelector('textarea');
+  function hidePopupsAndAds() {
+    document.querySelectorAll('[role="dialog"], .modal, [class*="banner"], [class*="promo"], [class*="upgrade"], [class*="pricing"], [class*="upsell"], [class*="subscribe"]').forEach(function(el) {
+      if (!el.querySelector || !el.querySelector('textarea')) {
+        el.style.display = 'none';
+      }
     });
   }
 
@@ -94,7 +98,8 @@ private val NOTRACK_HEADLESS_JS = """
     if (node.nodeType === 3) return node.nodeValue || '';
     if (node.nodeType !== 1) return '';
     var tag = node.tagName.toUpperCase();
-    if (tag === 'BUTTON' || tag === 'SVG' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA' || tag === 'INPUT') return '';
+    if (tag === 'BUTTON' || tag === 'SVG' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'AUDIO' || tag === 'VIDEO') return '';
+    if (isNoiseElement(node)) return '';
     if (tag === 'PRE') {
       var codeEl = node.querySelector('code');
       var raw = (codeEl ? codeEl.innerText : node.innerText) || '';
@@ -117,32 +122,70 @@ private val NOTRACK_HEADLESS_JS = """
     return out;
   }
 
+  function cleanReplyText(raw) {
+    if (!raw) return '';
+    var lines = raw.split('\n');
+    var cleaned = [];
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var t = line.trim();
+      if (t === 'N' || t === 'NoTrack' || t === '0:00 / 0:00') continue;
+      if (/^\d+:\d+\s*\/\s*\d+:\d+$/.test(t)) continue;
+      if (NOISE_TEXTS.some(function(n) { return t.indexOf(n) !== -1; })) continue;
+      if (t === 'Style' || t === 'Normal' || t === 'Shorter' || t === 'Detailed' || t === 'Creative' || t === 'AI model') continue;
+      cleaned.push(line);
+    }
+    return cleaned.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
   function isPlaceholderReply(t) {
     var s = (t || '').trim().toLowerCase();
     return s === '' || s === '...' || s === 'thinking' || s === 'thinking...' || s === 'generating...' || s === 'typing...';
   }
 
-  function extractLatestReply() {
-    var root = document.querySelector('main') || document.body;
-    // Prefer extracting everything rendered after the user's sent prompt in the chat root,
-    // which stays stable across multi-paragraph / multi-code-block replies.
-    var full = nodeToMarkdown(root).replace(/\n{3,}/g, '\n\n').trim();
-    if (window.__tuntunLastPrompt) {
-      var idx = full.lastIndexOf(window.__tuntunLastPrompt);
-      if (idx !== -1) {
-        var after = full.slice(idx + window.__tuntunLastPrompt.length).trim();
-        if (!isPlaceholderReply(after)) return after;
+  function getAssistantElements() {
+    var list = Array.from(document.querySelectorAll(
+      '[data-role="assistant"], [data-message-author-role="assistant"], .assistant-message, .message.assistant'
+    )).filter(function(el) { return !isNoiseElement(el); });
+    if (list.length > 0) return list;
+
+    // Fallback: locate the user prompt bubble by anchor text and take subsequent sibling message blocks
+    if (window.__tuntunPromptAnchor) {
+      var all = Array.from(document.querySelectorAll('main div, main article, body div, body article'));
+      var promptEl = null;
+      for (var i = all.length - 1; i >= 0; i--) {
+        var el = all[i];
+        if (isNoiseElement(el)) continue;
+        var txt = (el.innerText || '').trim();
+        if (txt.indexOf(window.__tuntunPromptAnchor) !== -1 && txt.length < 4500) {
+          promptEl = el;
+          break;
+        }
+      }
+      if (promptEl && promptEl.parentElement) {
+        var sibs = Array.from(promptEl.parentElement.children);
+        var pIdx = sibs.indexOf(promptEl);
+        if (pIdx !== -1) {
+          var after = sibs.slice(pIdx + 1).filter(function(s) {
+            return !isNoiseElement(s) && (s.innerText || '').trim().length > 0;
+          });
+          if (after.length > 0) return after;
+        }
       }
     }
-    var msgs = findChatMessages();
-    if (msgs.length > window.__tuntunBaselineCount) {
-      var last = msgs[msgs.length - 1];
-      var md = nodeToMarkdown(last).replace(/\n{3,}/g, '\n\n').trim();
-      if (!isPlaceholderReply(md) && md !== window.__tuntunLastPrompt) return md;
-    }
-    if (full.length > window.__tuntunBaselineText.length + 2) {
-      var diff = full.slice(window.__tuntunBaselineText.length).trim();
-      if (!isPlaceholderReply(diff)) return diff;
+    return [];
+  }
+
+  function extractLatestReply() {
+    var els = getAssistantElements();
+    if (els.length > window.__tuntunPrevAssistantCount) {
+      var last = els[els.length - 1];
+      var md = cleanReplyText(nodeToMarkdown(last));
+      if (!isPlaceholderReply(md)) return md;
+    } else if (els.length > 0 && window.__tuntunPrevAssistantCount === 0) {
+      var last0 = els[els.length - 1];
+      var md0 = cleanReplyText(nodeToMarkdown(last0));
+      if (!isPlaceholderReply(md0)) return md0;
     }
     return '';
   }
@@ -161,7 +204,6 @@ private val NOTRACK_HEADLESS_JS = """
     if (!window.__tuntunWaitingReply) return;
     var md = extractLatestReply();
     if (!md) return;
-    // Keep streaming monotonic so partial/child DOM updates never shrink or erase text.
     if (md.length >= window.__tuntunLastDelta.length || md.startsWith(window.__tuntunLastDelta)) {
       if (md !== window.__tuntunLastDelta) {
         window.__tuntunLastDelta = md;
@@ -185,7 +227,7 @@ private val NOTRACK_HEADLESS_JS = """
           window.TunTunNoTrack.onComplete(finalMd);
         }
       }
-    }, 2200);
+    }, 1800);
   }
 
   var observer = new MutationObserver(function() {
@@ -197,16 +239,19 @@ private val NOTRACK_HEADLESS_JS = """
     hidePopupsAndAds();
     var el = document.querySelector('textarea') || document.querySelector('[contenteditable="true"]');
     if (!el) {
-      var info = 'url=' + location.href + ' title=' + document.title + ' body=' + (document.body.innerText || '').slice(0, 140);
+      var info = 'url=' + location.href + ' title=' + document.title;
       if (window.TunTunNoTrack) {
-        window.TunTunNoTrack.onError('NoTrack input not found (' + info + '). Tap "Web" to check/accept page.');
+        window.TunTunNoTrack.onError('NoTrack input not found (' + info + '). Tap "Web" to check page.');
       }
       return false;
     }
-    var root = document.querySelector('main') || document.body;
-    window.__tuntunBaselineCount = findChatMessages().length;
-    window.__tuntunBaselineText = nodeToMarkdown(root).replace(/\n{3,}/g, '\n\n').trim();
-    window.__tuntunLastPrompt = text.trim();
+    var trimmed = text.trim();
+    var lines = trimmed.split('\n').filter(function(l) { return l.trim().length > 0; });
+    var anchorLine = lines.length > 0 ? lines[lines.length - 1].trim() : trimmed;
+    window.__tuntunPromptAnchor = anchorLine.slice(-48);
+    window.__tuntunPrevAssistantCount = Array.from(document.querySelectorAll(
+      '[data-role="assistant"], [data-message-author-role="assistant"], .assistant-message, .message.assistant'
+    )).filter(function(n) { return !isNoiseElement(n); }).length;
     window.__tuntunLastDelta = '';
     window.__tuntunWaitingReply = true;
 
@@ -423,7 +468,8 @@ internal fun extractShellCommandFromReply(text: String): String? {
     val fenceRegex = Regex("```(?:bash|sh|shell|zsh|console|terminal)\\s*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
     val match = fenceRegex.findAll(text).lastOrNull() ?: return null
     val cmd = match.groupValues[1].trim().replace(Regex("^\\$\\s+", RegexOption.MULTILINE), "")
-    return cmd.takeIf { it.isNotBlank() }
+    if (cmd.isBlank() || cmd == "<command>" || cmd.startsWith("<") && cmd.endsWith(">")) return null
+    return cmd
 }
 
 internal fun runNoTrackTerminalCommand(
