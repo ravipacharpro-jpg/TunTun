@@ -1413,7 +1413,7 @@ fun TunTunChatScreen(
                 }
             }
             "usage.show" -> {
-                val sid = chatRemoteSessionId
+                val sid = currentTab.chatRemoteSessionId
                 if (sid.isNullOrBlank()) {
                     showToast("Send a message first to start a session")
                 } else {
@@ -1430,8 +1430,8 @@ fun TunTunChatScreen(
             "mcp.list" -> openSettings("mcp")
             "variant.cycle" -> {
                 val options = when {
-                    selectedModel?.variants?.isNotEmpty() == true -> listOf("Auto") + selectedModel!!.variants
-                    selectedModel?.supportsReasoning == true -> listOf("Auto", "Low", "Medium", "High")
+                    currentTab.selectedModel?.variants?.isNotEmpty() == true -> listOf("Auto") + currentTab.selectedModel!!.variants
+                    currentTab.selectedModel?.supportsReasoning == true -> listOf("Auto", "Low", "Medium", "High")
                     else -> emptyList()
                 }
                 if (options.isEmpty()) {
@@ -1731,7 +1731,7 @@ fun TunTunChatScreen(
                                             contentDescription = null,
                                         )
                                     },
-                                    selected = session.id == currentSessionId && messages.isNotEmpty(),
+                                    selected = session.id == currentTab.currentSessionId && messages.isNotEmpty(),
                                     onClick = {
                                         openSavedSession(session)
                                         scope.launch { drawerState.close() }
@@ -4640,36 +4640,6 @@ internal fun ModuleStateBadge(
     )
 }
 
-private class AgentTabState(
-    initialSessionId: String,
-    initialModel: ModelOption? = null,
-) {
-    var currentSessionId by mutableStateOf(initialSessionId)
-    var chatRemoteSessionId by mutableStateOf<String?>(null)
-    var activeRemoteSessionId by mutableStateOf<String?>(null)
-    val messages = mutableStateListOf<ChatMessage>()
-    val liveSteps = mutableStateListOf<AgentStep>()
-    val liveSegments = mutableStateListOf<ChatSegment>()
-    var isRunning by mutableStateOf(false)
-    var streamingText by mutableStateOf("")
-    var displayedStreamText by mutableStateOf("")
-    var runError by mutableStateOf<String?>(null)
-    var retryPrompt by mutableStateOf<String?>(null)
-    var imageGenProgress by mutableStateOf<Pair<Int, String>?>(null)
-    var activeRunJob: Job? = null
-    val queuedPrompts = mutableStateListOf<Triple<String, String, String?>>()
-    var pendingQuestion by mutableStateOf<PendingQuestion?>(null)
-    var questionSending by mutableStateOf(false)
-    var questionError by mutableStateOf<String?>(null)
-    var pendingPermission by mutableStateOf<PendingPermission?>(null)
-    var permissionSending by mutableStateOf(false)
-    var selectedModel by mutableStateOf<ModelOption?>(initialModel)
-    var availableModels by mutableStateOf<List<ModelOption>>(emptyList())
-    var modelsLoading by mutableStateOf(false)
-    var contextUsage by mutableStateOf<Pair<Int, Int>?>(null)
-    var editingIndex by mutableStateOf<Int?>(null)
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TunTunControlSheet(
@@ -5075,36 +5045,6 @@ private fun ControlMenuPill(label: String, selected: Boolean, onClick: () -> Uni
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
         )
     }
-}
-
-private class AgentTabState(
-    initialSessionId: String,
-    initialModel: ModelOption? = null,
-) {
-    var currentSessionId by mutableStateOf(initialSessionId)
-    var chatRemoteSessionId by mutableStateOf<String?>(null)
-    var activeRemoteSessionId by mutableStateOf<String?>(null)
-    val messages = mutableStateListOf<ChatMessage>()
-    val liveSteps = mutableStateListOf<AgentStep>()
-    val liveSegments = mutableStateListOf<ChatSegment>()
-    var isRunning by mutableStateOf(false)
-    var streamingText by mutableStateOf("")
-    var displayedStreamText by mutableStateOf("")
-    var runError by mutableStateOf<String?>(null)
-    var retryPrompt by mutableStateOf<String?>(null)
-    var imageGenProgress by mutableStateOf<Pair<Int, String>?>(null)
-    var activeRunJob: Job? = null
-    val queuedPrompts = mutableStateListOf<Triple<String, String, String?>>()
-    var pendingQuestion by mutableStateOf<PendingQuestion?>(null)
-    var questionSending by mutableStateOf(false)
-    var questionError by mutableStateOf<String?>(null)
-    var pendingPermission by mutableStateOf<PendingPermission?>(null)
-    var permissionSending by mutableStateOf(false)
-    var selectedModel by mutableStateOf<ModelOption?>(initialModel)
-    var availableModels by mutableStateOf<List<ModelOption>>(emptyList())
-    var modelsLoading by mutableStateOf(false)
-    var contextUsage by mutableStateOf<Pair<Int, Int>?>(null)
-    var editingIndex by mutableStateOf<Int?>(null)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
