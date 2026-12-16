@@ -1838,7 +1838,7 @@ fun TunTunChatScreen(
                         onNewChat = {
                             startNewChat()
                         },
-                        onSelectAgent = { switchAgentTab(it) },
+                        onSelectAgent = { switchAgent(it, null) },
                         onExportChat = { exportChatMarkdown() },
                     )
                     val topUpdate = pendingAppUpdate
