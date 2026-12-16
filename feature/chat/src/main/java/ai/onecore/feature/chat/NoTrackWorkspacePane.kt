@@ -3,15 +3,20 @@ package ai.onecore.feature.chat
 import ai.onecore.core.orchestrator.BridgeProcessManager
 import ai.onecore.core.vault.VaultRepository
 import android.annotation.SuppressLint
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -21,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
@@ -30,6 +36,7 @@ import java.util.concurrent.TimeUnit
 
 internal const val NOTRACK_CHAT_URL = "https://notrack.ai/chat"
 internal const val PREF_NOTRACK_ALWAYS_ON = "notrack_terminal_always_on"
+private const val TAG_NOTRACK = "TunTunNoTrack"
 
 internal const val NOTRACK_TOOL_PREAMBLE =
     "[System: You are connected to the user's Android/Linux terminal in TunTun (bash, adb, gh, git, python). " +
@@ -50,14 +57,15 @@ private val NOTRACK_HEADLESS_JS = """
   if (window.__tuntunHeadlessHooked) return;
   window.__tuntunHeadlessHooked = true;
   window.__tuntunBaselineCount = 0;
+  window.__tuntunBaselineText = '';
+  window.__tuntunLastPrompt = '';
   window.__tuntunWaitingReply = false;
   window.__tuntunLastDelta = '';
 
   function hidePopupsAndAds() {
     var selectors = [
-      '[role="dialog"]', '.modal', '.popup', '[class*="banner"]',
-      '[class*="promo"]', '[class*="upgrade"]', '[class*="pricing"]',
-      '[class*="subscribe"]', '[class*="ad-"]', 'iframe[src*="ads"]'
+      '[class*="banner"]', '[class*="promo"]', '[class*="upgrade"]',
+      '[class*="pricing"]', '[class*="subscribe"]', '[class*="ad-"]', 'iframe[src*="ads"]'
     ];
     selectors.forEach(function(sel) {
       document.querySelectorAll(sel).forEach(function(el) {
@@ -70,10 +78,9 @@ private val NOTRACK_HEADLESS_JS = """
 
   function findChatMessages() {
     var candidates = Array.from(document.querySelectorAll(
-      '[data-role="assistant"], [data-message-author-role="assistant"], .assistant-message, .message.assistant, [class*="assistant"]'
+      '[data-role="assistant"], [data-message-author-role="assistant"], .assistant-message, .message.assistant, [class*="assistant"], .prose, [class*="markdown"]'
     ));
     if (candidates.length > 0) return candidates;
-    // Fallback: collect message-like blocks inside main chat container
     var main = document.querySelector('main') || document.body;
     var blocks = Array.from(main.querySelectorAll('article, [class*="msg"], [class*="message"], [class*="bubble"]'));
     return blocks.filter(function(b) {
@@ -87,7 +94,7 @@ private val NOTRACK_HEADLESS_JS = """
     if (node.nodeType === 3) return node.nodeValue || '';
     if (node.nodeType !== 1) return '';
     var tag = node.tagName.toUpperCase();
-    if (tag === 'BUTTON' || tag === 'SVG' || tag === 'SCRIPT' || tag === 'STYLE') return '';
+    if (tag === 'BUTTON' || tag === 'SVG' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA' || tag === 'INPUT') return '';
     if (tag === 'PRE') {
       var codeEl = node.querySelector('code');
       var raw = (codeEl ? codeEl.innerText : node.innerText) || '';
@@ -110,6 +117,29 @@ private val NOTRACK_HEADLESS_JS = """
     return out;
   }
 
+  function extractLatestReply() {
+    var msgs = findChatMessages();
+    if (msgs.length > window.__tuntunBaselineCount) {
+      var last = msgs[msgs.length - 1];
+      var md = nodeToMarkdown(last).replace(/\n{3,}/g, '\n\n').trim();
+      if (md && md !== window.__tuntunLastPrompt) return md;
+    }
+    // Class-agnostic fallback: extract text appended after the sent prompt in main/body
+    var root = document.querySelector('main') || document.body;
+    var full = nodeToMarkdown(root).replace(/\n{3,}/g, '\n\n').trim();
+    if (window.__tuntunLastPrompt) {
+      var idx = full.lastIndexOf(window.__tuntunLastPrompt);
+      if (idx !== -1) {
+        var after = full.slice(idx + window.__tuntunLastPrompt.length).trim();
+        if (after.length > 0) return after;
+      }
+    }
+    if (full.length > window.__tuntunBaselineText.length + 2) {
+      return full.slice(window.__tuntunBaselineText.length).trim();
+    }
+    return '';
+  }
+
   function isStillGenerating() {
     var btns = Array.from(document.querySelectorAll('button'));
     return btns.some(function(b) {
@@ -122,10 +152,7 @@ private val NOTRACK_HEADLESS_JS = """
   function checkReply() {
     hidePopupsAndAds();
     if (!window.__tuntunWaitingReply) return;
-    var msgs = findChatMessages();
-    if (msgs.length <= window.__tuntunBaselineCount) return;
-    var last = msgs[msgs.length - 1];
-    var md = nodeToMarkdown(last).replace(/\n{3,}/g, '\n\n').trim();
+    var md = extractLatestReply();
     if (!md) return;
     if (md !== window.__tuntunLastDelta) {
       window.__tuntunLastDelta = md;
@@ -140,9 +167,7 @@ private val NOTRACK_HEADLESS_JS = """
         checkReply();
         return;
       }
-      var finalMsgs = findChatMessages();
-      var finalLast = finalMsgs[finalMsgs.length - 1];
-      var finalMd = (finalLast ? nodeToMarkdown(finalLast) : window.__tuntunLastDelta).replace(/\n{3,}/g, '\n\n').trim();
+      var finalMd = extractLatestReply() || window.__tuntunLastDelta;
       if (finalMd) {
         window.__tuntunWaitingReply = false;
         if (window.TunTunNoTrack) {
@@ -161,10 +186,16 @@ private val NOTRACK_HEADLESS_JS = """
     hidePopupsAndAds();
     var el = document.querySelector('textarea') || document.querySelector('[contenteditable="true"]');
     if (!el) {
-      if (window.TunTunNoTrack) window.TunTunNoTrack.onError('NoTrack chat input not ready yet. Please wait a moment and retry.');
+      var info = 'url=' + location.href + ' title=' + document.title + ' body=' + (document.body.innerText || '').slice(0, 140);
+      if (window.TunTunNoTrack) {
+        window.TunTunNoTrack.onError('NoTrack input not found (' + info + '). Tap "Web" to check/accept page.');
+      }
       return false;
     }
+    var root = document.querySelector('main') || document.body;
     window.__tuntunBaselineCount = findChatMessages().length;
+    window.__tuntunBaselineText = nodeToMarkdown(root).replace(/\n{3,}/g, '\n\n').trim();
+    window.__tuntunLastPrompt = text.trim();
     window.__tuntunLastDelta = '';
     window.__tuntunWaitingReply = true;
 
@@ -209,7 +240,7 @@ private val NOTRACK_HEADLESS_JS = """
   };
 
   if (window.TunTunNoTrack) {
-    window.TunTunNoTrack.onReady();
+    window.TunTunNoTrack.onReady(!!(document.querySelector('textarea') || document.querySelector('[contenteditable="true"]')), location.href);
   }
 })();
 """.trimIndent()
@@ -218,7 +249,9 @@ private val NOTRACK_HEADLESS_JS = """
 internal class NoTrackBridgeController {
     var webView: WebView? = null
     var isPageReady by mutableStateOf(false)
+    var hasInputBox by mutableStateOf(false)
     var toolPreambleSent by mutableStateOf(false)
+    var showRawWeb by mutableStateOf(false)
 
     var onDeltaCallback: ((String) -> Unit)? = null
     var onCompleteCallback: ((String) -> Unit)? = null
@@ -226,8 +259,8 @@ internal class NoTrackBridgeController {
 
     fun sendPrompt(prompt: String, includeToolPreamble: Boolean = !toolPreambleSent) {
         val wv = webView
-        if (wv == null || !isPageReady) {
-            onErrorCallback?.invoke("NoTrack WebView is still loading. Try again in a moment.")
+        if (wv == null) {
+            onErrorCallback?.invoke("NoTrack WebView is not initialized yet. Try again in a moment.")
             return
         }
         val payload = if (includeToolPreamble) {
@@ -251,6 +284,7 @@ internal class NoTrackBridgeController {
     fun resetSession() {
         toolPreambleSent = false
         isPageReady = false
+        hasInputBox = false
         webView?.post {
             webView?.loadUrl(NOTRACK_CHAT_URL)
         }
@@ -262,9 +296,19 @@ internal class NoTrackBridgeController {
 internal fun NoTrackHeadlessHost(
     controller: NoTrackBridgeController,
 ) {
-    Box(modifier = Modifier.size(1.dp).alpha(0f)) {
+    val hostModifier = if (controller.showRawWeb) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier.size(1.dp).clipToBounds().alpha(0.01f)
+    }
+    val viewModifier = if (controller.showRawWeb) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier.requiredSize(360.dp, 640.dp)
+    }
+    Box(modifier = hostModifier) {
         AndroidView(
-            modifier = Modifier.size(1.dp),
+            modifier = viewModifier,
             factory = { ctx ->
                 WebView(ctx).apply {
                     CookieManager.getInstance().setAcceptCookie(true)
@@ -282,28 +326,42 @@ internal fun NoTrackHeadlessHost(
                     addJavascriptInterface(
                         object {
                             @JavascriptInterface
-                            fun onReady() {
-                                post { controller.isPageReady = true }
+                            fun onReady(inputPresent: Boolean, url: String) {
+                                Log.d(TAG_NOTRACK, "onReady inputPresent=$inputPresent url=$url")
+                                post {
+                                    controller.isPageReady = true
+                                    controller.hasInputBox = inputPresent
+                                }
                             }
 
                             @JavascriptInterface
                             fun onDelta(text: String) {
+                                Log.d(TAG_NOTRACK, "onDelta len=${text.length}")
                                 post { controller.onDeltaCallback?.invoke(text) }
                             }
 
                             @JavascriptInterface
                             fun onComplete(text: String) {
+                                Log.d(TAG_NOTRACK, "onComplete len=${text.length}")
                                 post { controller.onCompleteCallback?.invoke(text) }
                             }
 
                             @JavascriptInterface
                             fun onError(msg: String) {
+                                Log.e(TAG_NOTRACK, "onError: $msg")
                                 post { controller.onErrorCallback?.invoke(msg) }
                             }
                         },
                         "TunTunNoTrack",
                     )
-                    webChromeClient = WebChromeClient()
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
+                            if (cm != null) {
+                                Log.d(TAG_NOTRACK, "JS[${cm.messageLevel()}]: ${cm.message()}")
+                            }
+                            return super.onConsoleMessage(cm)
+                        }
+                    }
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                             val host = request?.url?.host.orEmpty().lowercase()
@@ -318,7 +376,20 @@ internal fun NoTrackHeadlessHost(
                             return !u.startsWith("https://notrack.ai")
                         }
 
+                        override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+                            if (request?.isForMainFrame == true) {
+                                Log.e(TAG_NOTRACK, "HTTP ${errorResponse?.statusCode} on ${request.url}")
+                            }
+                        }
+
+                        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                            if (request?.isForMainFrame == true) {
+                                Log.e(TAG_NOTRACK, "WebError ${error?.errorCode}: ${error?.description}")
+                            }
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
+                            Log.d(TAG_NOTRACK, "onPageFinished url=$url")
                             view?.evaluateJavascript(NOTRACK_HEADLESS_JS, null)
                         }
                     }

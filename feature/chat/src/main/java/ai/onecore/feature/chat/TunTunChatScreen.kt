@@ -2165,6 +2165,7 @@ fun TunTunChatScreen(
                         )
                     }
                 }
+                Column(modifier = Modifier.fillMaxWidth()) {
                     if (activeAgent == AgentKind.NOTRACK && activeCustomAgent == null) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -2184,13 +2185,22 @@ fun TunTunChatScreen(
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
-                                        text = if (noTrackController.isPageReady) "NoTrack ready (no login, ads blocked)" else "Connecting NoTrack...",
+                                        text = when {
+                                            noTrackController.hasInputBox -> "NoTrack ready (no login, ads blocked)"
+                                            noTrackController.isPageReady -> "Tap Web if 18+/check needed"
+                                            else -> "Connecting NoTrack..."
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Always On", style = MaterialTheme.typography.labelSmall)
+                                    TextButton(
+                                        onClick = { noTrackController.showRawWeb = !noTrackController.showRawWeb },
+                                    ) {
+                                        Text(if (noTrackController.showRawWeb) "Hide" else "Web", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Text("Always", style = MaterialTheme.typography.labelSmall)
                                     androidx.compose.material3.Switch(
                                         checked = noTrackAlwaysOn,
                                         onCheckedChange = { checked ->
@@ -2260,6 +2270,7 @@ fun TunTunChatScreen(
                         onStop = { stopCurrentGeneration() },
                         onSend = ::sendCurrentMessage,
                     )
+                }
             },
         ) { padding ->
             Box(
