@@ -77,8 +77,8 @@ private val VENICE_HEADLESS_JS = """
     var tag = el.tagName.toUpperCase();
     if (tag === 'FORM' || tag === 'FOOTER' || tag === 'NAV' || tag === 'HEADER' || tag === 'ASIDE') return true;
     if (el.querySelector && (el.querySelector('textarea') || el.querySelector('[contenteditable="true"]'))) return true;
-    var cls = (el.className || '').toString().toLowerCase();
-    if (/(banner|promo|upgrade|pricing|upsell|subscribe|composer|toolbar|sidebar|menu|footer|modal|dialog)/.test(cls)) return true;
+    var role = (el.getAttribute && el.getAttribute('role') || '').toLowerCase();
+    if (role === 'dialog' || role === 'navigation' || role === 'banner') return true;
     return false;
   }
 
@@ -215,10 +215,18 @@ private val VENICE_HEADLESS_JS = """
   }
 
   var settleTimer = null;
+  var lastDbgAt = 0;
   function checkReply() {
     hidePopupsAndAds();
     if (!window.__tuntunWaitingReply) return;
     var md = extractLatestReply();
+    if (!md && Date.now() - lastDbgAt > 2000) {
+      lastDbgAt = Date.now();
+      var bodyTxt = (document.body && document.body.innerText || '').trim();
+      if (window.TunTunVenice) {
+        window.TunTunVenice.onError('DBG: url=' + location.href + ' bodyLen=' + bodyTxt.length + ' sample=' + bodyTxt.slice(0, 180));
+      }
+    }
     if (!md) return;
     if (md.length >= window.__tuntunLastDelta.length || md.startsWith(window.__tuntunLastDelta)) {
       if (md !== window.__tuntunLastDelta) {
