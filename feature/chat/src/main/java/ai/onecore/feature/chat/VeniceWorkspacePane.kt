@@ -223,8 +223,8 @@ private val VENICE_HEADLESS_JS = """
     if (!md && Date.now() - lastDbgAt > 2000) {
       lastDbgAt = Date.now();
       var bodyTxt = (document.body && document.body.innerText || '').trim();
-      if (window.TunTunVenice) {
-        window.TunTunVenice.onError('DBG: url=' + location.href + ' bodyLen=' + bodyTxt.length + ' sample=' + bodyTxt.slice(0, 180));
+      if (window.TunTunVenice && window.TunTunVenice.onDebug) {
+        window.TunTunVenice.onDebug('url=' + location.href + ' bodyLen=' + bodyTxt.length + ' sample=' + bodyTxt.slice(0, 180));
       }
     }
     if (!md) return;
@@ -503,6 +503,11 @@ internal fun VeniceHeadlessHost(
                             fun onError(msg: String) {
                                 Log.e(TAG_VENICE, "onError: $msg")
                                 post { controller.onErrorCallback?.invoke(msg) }
+                            }
+
+                            @JavascriptInterface
+                            fun onDebug(msg: String) {
+                                Log.d(TAG_VENICE, "DBG: $msg")
                             }
                         },
                         "TunTunVenice",
