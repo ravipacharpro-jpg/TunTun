@@ -1583,11 +1583,30 @@ private fun AiAgentsSection(
 
     var loading by remember { mutableStateOf(true) }
     var actionStatus by remember { mutableStateOf<String?>(null) }
-    var accountStoreTick by remember { mutableStateOf(0) }
     var signingInAgent by remember { mutableStateOf<AgentKind?>(null) }
+    var installingAgent by remember { mutableStateOf<AgentKind?>(null) }
+    var uninstallConfirmAgent by remember { mutableStateOf<AgentKind?>(null) }
+
+    var agyInstalled by remember { mutableStateOf(false) }
+    var agyEmail by remember { mutableStateOf("") }
+    var agyAccounts by remember { mutableStateOf(listOf<String>()) }
+    var codexInstalled by remember { mutableStateOf(false) }
+    var codexEmail by remember { mutableStateOf("") }
+    var codexAccounts by remember { mutableStateOf(listOf<String>()) }
 
     suspend fun refreshStatus() {
         loading = true
+        val agyStatus = fetchBridgeAuthStatus(context, AgentKind.ANTIGRAVITY)
+        agyInstalled = agyStatus.cliInstalled
+        agyEmail = agyStatus.accountEmail
+        if (agyEmail.isNotBlank()) saveBridgeAccount(context, AgentKind.ANTIGRAVITY)
+        agyAccounts = fetchBridgeAccounts(context, AgentKind.ANTIGRAVITY)
+
+        val codexStatus = fetchBridgeAuthStatus(context, AgentKind.CODEX)
+        codexInstalled = codexStatus.cliInstalled
+        codexEmail = codexStatus.accountEmail
+        if (codexEmail.isNotBlank()) saveBridgeAccount(context, AgentKind.CODEX)
+        codexAccounts = fetchBridgeAccounts(context, AgentKind.CODEX)
         loading = false
     }
 
@@ -1652,6 +1671,204 @@ private fun AiAgentsSection(
     )
 
     AgentIntegrationCard(
+        icon = Icons.Rounded.Code,
+        title = "OpenAI Codex",
+        subtitle = "Native TunTun chat via Codex local bridge (/api/codex) with multi-account sign-in",
+        statusText = when {
+            codexEmail.isNotBlank() -> codexEmail
+            openAiConnected -> "API Key Connected"
+            codexInstalled -> "Installed · Sign in"
+            else -> "Not installed"
+        },
+        statusPositive = codexEmail.isNotBlank() || openAiConnected,
+        isSelected = activeAgent == AgentKind.CODEX,
+        accounts = codexAccounts,
+        activeAccount = codexEmail,
+        onSwitchAccount = { acct ->
+            scope.launch {
+                actionStatus = "Switching Codex to $acct..."
+                val ok = switchBridgeAccount(context, AgentKind.CODEX, acct)
+                actionStatus = if (ok) "Switched Codex to $acct" else "Could not switch to $acct"
+                refreshStatus()
+            }
+        },
+        onAddAccount = {
+            if (signingInAgent == null) {
+                signingInAgent = AgentKind.CODEX
+                scope.launch {
+                    if (codexEmail.isNotBlank()) {
+                        saveBridgeAccount(context, AgentKind.CODEX)
+                        clearBridgeAccount(context, AgentKind.CODEX)
+                    }
+                    launchDirectBrowserSignIn(context, AgentKind.CODEX) { actionStatus = it }
+                    signingInAgent = null
+                    refreshStatus()
+                }
+            }
+        },
+        onDeleteAccount = { acct ->
+            scope.launch {
+                deleteBridgeAccount(context, AgentKind.CODEX, acct)
+                if (acct.equals(codexEmail, ignoreCase = true)) {
+                    clearBridgeAccount(context, AgentKind.CODEX)
+                }
+                actionStatus = "Removed $acct"
+                refreshStatus()
+            }
+        },
+        primaryLabel = if (activeAgent == AgentKind.CODEX) "Active" else "Use Codex",
+        primaryEnabled = activeAgent != AgentKind.CODEX,
+        onPrimaryClick = { onSelectAgent(AgentKind.CODEX) },
+        secondaryLabel = when {
+            installingAgent == AgentKind.CODEX -> "Installing..."
+            !codexInstalled -> "Install CLI"
+            signingInAgent == AgentKind.CODEX -> "Signing in..."
+            codexEmail.isNotBlank() -> "Logout"
+            else -> "Sign in"
+        },
+        secondaryBusy = installingAgent == AgentKind.CODEX || signingInAgent == AgentKind.CODEX,
+        onSecondaryClick = {
+            when {
+                !codexInstalled && installingAgent == null -> {
+                    installingAgent = AgentKind.CODEX
+                    scope.launch {
+                        installBridgeCli(context, AgentKind.CODEX) { _, msg -> actionStatus = msg }
+                        installingAgent = null
+                        refreshStatus()
+                    }
+                }
+                codexEmail.isNotBlank() -> {
+                    scope.launch {
+                        clearBridgeAccount(context, AgentKind.CODEX)
+                        actionStatus = "Logged out of Codex"
+                        refreshStatus()
+                    }
+                }
+                signingInAgent == null -> {
+                    signingInAgent = AgentKind.CODEX
+                    scope.launch {
+                        launchDirectBrowserSignIn(context, AgentKind.CODEX) { actionStatus = it }
+                        signingInAgent = null
+                        refreshStatus()
+                    }
+                }
+            }
+        },
+        tertiaryLabel = if (codexInstalled) "Uninstall Codex CLI" else null,
+        onTertiaryClick = if (codexInstalled) ({ uninstallConfirmAgent = AgentKind.CODEX }) else null,
+    )
+
+    AgentIntegrationCard(
+        icon = Icons.Rounded.Hub,
+        title = "Google Antigravity",
+        subtitle = "Native TunTun chat via AGY Hub with multi-account Gmail switching",
+        statusText = when {
+            agyEmail.isNotBlank() -> agyEmail
+            agyInstalled -> "Installed · Sign in"
+            else -> "Not installed"
+        },
+        statusPositive = agyEmail.isNotBlank(),
+        isSelected = activeAgent == AgentKind.ANTIGRAVITY,
+        accounts = agyAccounts,
+        activeAccount = agyEmail,
+        onSwitchAccount = { acct ->
+            scope.launch {
+                actionStatus = "Switching Antigravity to $acct..."
+                val ok = switchBridgeAccount(context, AgentKind.ANTIGRAVITY, acct)
+                actionStatus = if (ok) "Switched Antigravity to $acct" else "Could not switch to $acct"
+                refreshStatus()
+            }
+        },
+        onAddAccount = {
+            if (signingInAgent == null) {
+                signingInAgent = AgentKind.ANTIGRAVITY
+                scope.launch {
+                    if (agyEmail.isNotBlank()) {
+                        saveBridgeAccount(context, AgentKind.ANTIGRAVITY)
+                        clearBridgeAccount(context, AgentKind.ANTIGRAVITY)
+                    }
+                    launchDirectBrowserSignIn(context, AgentKind.ANTIGRAVITY) { actionStatus = it }
+                    signingInAgent = null
+                    refreshStatus()
+                }
+            }
+        },
+        onDeleteAccount = { acct ->
+            scope.launch {
+                deleteBridgeAccount(context, AgentKind.ANTIGRAVITY, acct)
+                if (acct.equals(agyEmail, ignoreCase = true)) {
+                    clearBridgeAccount(context, AgentKind.ANTIGRAVITY)
+                }
+                actionStatus = "Removed $acct"
+                refreshStatus()
+            }
+        },
+        primaryLabel = if (activeAgent == AgentKind.ANTIGRAVITY) "Active" else "Use Antigravity",
+        primaryEnabled = activeAgent != AgentKind.ANTIGRAVITY,
+        onPrimaryClick = { onSelectAgent(AgentKind.ANTIGRAVITY) },
+        secondaryLabel = when {
+            installingAgent == AgentKind.ANTIGRAVITY -> "Installing..."
+            !agyInstalled -> "Install CLI"
+            signingInAgent == AgentKind.ANTIGRAVITY -> "Signing in..."
+            agyEmail.isNotBlank() -> "Logout"
+            else -> "Sign in"
+        },
+        secondaryBusy = installingAgent == AgentKind.ANTIGRAVITY || signingInAgent == AgentKind.ANTIGRAVITY,
+        onSecondaryClick = {
+            when {
+                !agyInstalled && installingAgent == null -> {
+                    installingAgent = AgentKind.ANTIGRAVITY
+                    scope.launch {
+                        installBridgeCli(context, AgentKind.ANTIGRAVITY) { _, msg -> actionStatus = msg }
+                        installingAgent = null
+                        refreshStatus()
+                    }
+                }
+                agyEmail.isNotBlank() -> {
+                    scope.launch {
+                        clearBridgeAccount(context, AgentKind.ANTIGRAVITY)
+                        actionStatus = "Logged out of Antigravity"
+                        refreshStatus()
+                    }
+                }
+                signingInAgent == null -> {
+                    signingInAgent = AgentKind.ANTIGRAVITY
+                    scope.launch {
+                        launchDirectBrowserSignIn(context, AgentKind.ANTIGRAVITY) { actionStatus = it }
+                        signingInAgent = null
+                        refreshStatus()
+                    }
+                }
+            }
+        },
+        tertiaryLabel = if (agyInstalled) "Uninstall Antigravity CLI" else null,
+        onTertiaryClick = if (agyInstalled) ({ uninstallConfirmAgent = AgentKind.ANTIGRAVITY }) else null,
+    )
+
+    uninstallConfirmAgent?.let { target ->
+        AlertDialog(
+            onDismissRequest = { uninstallConfirmAgent = null },
+            title = { Text("Uninstall ${target.displayName}?") },
+            text = { Text("This removes the local ${target.displayName} CLI binary from TunTun. Saved accounts and chats stay intact.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        uninstallConfirmAgent = null
+                        scope.launch {
+                            val ok = uninstallBridgeCli(context, target)
+                            actionStatus = if (ok) "${target.displayName} CLI uninstalled" else "Could not uninstall ${target.displayName}"
+                            refreshStatus()
+                        }
+                    },
+                ) { Text("Uninstall", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { uninstallConfirmAgent = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    AgentIntegrationCard(
         icon = Icons.Rounded.DeveloperMode,
         title = "Shizuku (ADB without Wi-Fi)",
         subtitle = "For devices without Wi-Fi. Enable Shizuku once via USB/root, then shell-level ADB works without pairing.",
@@ -1690,6 +1907,7 @@ private fun AgentIntegrationCard(
     activeAccount: String = "",
     onSwitchAccount: ((String) -> Unit)? = null,
     onAddAccount: (() -> Unit)? = null,
+    onDeleteAccount: ((String) -> Unit)? = null,
     primaryLabel: String,
     primaryEnabled: Boolean,
     onPrimaryClick: () -> Unit,
@@ -1757,7 +1975,16 @@ private fun AgentIntegrationCard(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(Icons.Rounded.AccountCircle, contentDescription = null, modifier = Modifier.size(13.dp))
-                                Text(acct, style = MaterialTheme.typography.labelSmall)
+                                Text(acct, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (onDeleteAccount != null) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Remove $acct",
+                                        modifier = Modifier
+                                            .size(13.dp)
+                                            .clickable { onDeleteAccount(acct) },
+                                    )
+                                }
                             }
                         }
                     }

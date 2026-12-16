@@ -59,6 +59,10 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	case path == "/accounts" || strings.HasPrefix(path, "/accounts/"):
+		m.handleAccounts(w, r, strings.TrimPrefix(strings.TrimPrefix(path, "/accounts"), "/"))
+	case path == "/cli/uninstall":
+		m.handleUninstall(w, r)
 	case path == "/providers" || strings.HasPrefix(path, "/providers/"):
 		m.handleProviders(w, r, strings.TrimPrefix(strings.TrimPrefix(path, "/providers"), "/"))
 	case path == "/cli/job" || strings.HasPrefix(path, "/cli/"):

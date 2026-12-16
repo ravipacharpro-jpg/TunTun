@@ -854,6 +854,12 @@ fun TunTunChatScreen(
         scope.launch {
             when {
                 activeCustomAgent != null -> {}
+                forAgent == AgentKind.CODEX -> {
+                    availableModels = fetchCodexModels(context)
+                }
+                forAgent == AgentKind.ANTIGRAVITY -> {
+                    availableModels = fetchAgyModels(context)
+                }
                 else -> {
                     val m = BridgeCatalog.fetchOpenCodeModels(bridge)
                     if (m.isNotEmpty()) {
@@ -896,6 +902,7 @@ fun TunTunChatScreen(
         displayedStreamText = ""
         imageGenProgress = null
         liveSteps.clear()
+        liveSegments.clear()
 
         activeCustomAgent = custom
         activeAgent = kind
@@ -995,6 +1002,7 @@ fun TunTunChatScreen(
         messages.clear()
         liveSteps.clear()
         liveSegments.clear()
+        liveSegments.clear()
         queuedPrompts.clear()
         pendingQuestion = null
         questionSending = false
@@ -1012,6 +1020,7 @@ fun TunTunChatScreen(
             messages.clear()
             messages.addAll(loaded)
             liveSteps.clear()
+        liveSegments.clear()
             liveSegments.clear()
             streamingText = ""
             displayedStreamText = ""
@@ -1053,6 +1062,7 @@ fun TunTunChatScreen(
         }
         streamingText = ""
         liveSteps.clear()
+        liveSegments.clear()
         liveSegments.clear()
         pendingQuestion = null
         questionSending = false
@@ -1106,6 +1116,7 @@ fun TunTunChatScreen(
                 )
                 streamingText = ""
                 liveSteps.clear()
+        liveSegments.clear()
                 liveSegments.clear()
             }
             // AntiGem-style steering: a message typed mid-run goes straight into the live OpenCode
@@ -1138,6 +1149,7 @@ fun TunTunChatScreen(
             messages.add(ChatMessage(isUser = true, agent = activeAgent, text = displayPrompt, imagePath = userImagePath))
         }
         liveSteps.clear()
+        liveSegments.clear()
         liveSegments.clear()
         streamingText = ""
         activeRemoteSessionId = null
@@ -1243,6 +1255,7 @@ fun TunTunChatScreen(
                             val trackedSteps = liveSteps.toList()
                             val trackedSegments = liveSegments.toList()
                             liveSteps.clear()
+        liveSegments.clear()
                             liveSegments.clear()
                             val streamed = streamingText.trim()
                             streamingText = ""
@@ -1289,6 +1302,7 @@ fun TunTunChatScreen(
             } finally {
                 TunTunAgentService.start(context, "OpenCode Workspace active")
                 liveSteps.clear()
+        liveSegments.clear()
                 liveSegments.clear()
                 isRunning = false
                 imageGenProgress = null
@@ -1824,6 +1838,7 @@ fun TunTunChatScreen(
                         onNewChat = {
                             startNewChat()
                         },
+                        onSelectAgent = { switchAgentTab(it) },
                         onExportChat = { exportChatMarkdown() },
                     )
                     val topUpdate = pendingAppUpdate
@@ -2922,6 +2937,7 @@ private fun TunTunTopBar(
     onOpenModels: () -> Unit,
     onOpenCustomLogin: () -> Unit = {},
     onNewChat: () -> Unit,
+    onSelectAgent: (AgentKind) -> Unit = {},
     onExportChat: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)) {
@@ -2955,8 +2971,11 @@ private fun TunTunTopBar(
                                 text = if (activeCustomAgent != null) {
                                     selectedModel?.takeIf { it.providerId == "custom:${activeCustomAgent.id}" }?.displayName
                                         ?: activeCustomAgent.defaultModel.ifBlank { activeCustomAgent.displayName }
+                                } else if (activeAgent.supportsLocalBridgeOAuth()) {
+                                    selectedModel?.takeIf { it.providerId == activeAgent.id }?.displayName
+                                        ?: "${activeAgent.displayName} (Default)"
                                 } else {
-                                    selectedModel?.takeIf { !it.providerId.startsWith("custom:") }?.displayName
+                                    selectedModel?.takeIf { !it.providerId.startsWith("custom:") && it.providerId != "codex" && it.providerId != "antigravity" }?.displayName
                                         ?: "Big Pickle (Default)"
                                 },
                                 style = MaterialTheme.typography.labelLarge,
@@ -3061,6 +3080,37 @@ private fun TunTunTopBar(
                 }
                 IconButton(onClick = onNewChat) {
                     Icon(Icons.Rounded.Add, contentDescription = "New Chat")
+                }
+            }
+            if (activeCustomAgent == null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.ANTIGRAVITY).forEach { kind ->
+                        val selected = activeAgent == kind
+                        Surface(
+                            onClick = { onSelectAgent(kind) },
+                            shape = TunTunTokens.Radii.Pill,
+                            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = kind.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                 }
             }
             HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)

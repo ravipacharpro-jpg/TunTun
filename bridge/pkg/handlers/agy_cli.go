@@ -158,6 +158,24 @@ func (h *Handler) AgyCliHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func (h *Handler) AgyCliUninstallHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]interface{}{"success": false, "error": "POST only"})
+		return
+	}
+	bin := h.agyPath()
+	var removed []string
+	if bin != "" && os.Remove(bin) == nil {
+		removed = append(removed, bin)
+	}
+	home, _ := os.UserHomeDir()
+	shareDir := filepath.Join(home, ".local", "share", "antigravity-cli")
+	if os.RemoveAll(shareDir) == nil {
+		removed = append(removed, shareDir)
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "removed": removed})
+}
+
 func (h *Handler) AgyCliInstallHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]interface{}{"success": false, "error": "POST only"})

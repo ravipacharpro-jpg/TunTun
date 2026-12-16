@@ -1333,6 +1333,8 @@ class TunTunOrchestrator(
     private val bridge: BridgeProcessManager? = null,
     adapters: List<AgentAdapter> = listOf(
         OpenCodeAdapter(bridge),
+        CodexAdapter(bridge),
+        AntigravityAdapter(bridge),
     ),
 ) {
     companion object {

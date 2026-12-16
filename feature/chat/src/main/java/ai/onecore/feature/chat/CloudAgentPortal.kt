@@ -201,6 +201,85 @@ internal suspend fun switchBridgeAgyAccount(context: Context, email: String): Bo
     res?.optBoolean("success", false) == true
 }
 
+internal suspend fun fetchBridgeAccounts(context: Context, kind: AgentKind): List<String> = withContext(Dispatchers.IO) {
+    val base = when (kind) {
+        AgentKind.ANTIGRAVITY -> "/api/agy/accounts"
+        AgentKind.CODEX -> "/api/codex/accounts"
+        else -> return@withContext emptyList()
+    }
+    val bridgeAuth = BridgeProcessManager(context)
+    val res = bridgeGet(bridgeAuth, base) ?: return@withContext emptyList()
+    val current = res.optJSONObject("current")?.optString("email", "")
+        ?: res.optString("current", "")
+    val emails = LinkedHashSet<String>()
+    if (current.isNotBlank()) emails.add(current)
+    val arr = res.optJSONArray("accounts") ?: JSONArray()
+    for (i in 0 until arr.length()) {
+        val e = arr.optJSONObject(i)?.optString("email", "").orEmpty()
+        if (e.isNotBlank()) emails.add(e)
+    }
+    emails.toList()
+}
+
+internal suspend fun switchBridgeAccount(context: Context, kind: AgentKind, email: String): Boolean = withContext(Dispatchers.IO) {
+    if (email.isBlank()) return@withContext false
+    val bridgeAuth = BridgeProcessManager(context)
+    bridgeAuth.ensureStarted()
+    val base = when (kind) {
+        AgentKind.ANTIGRAVITY -> "/api/agy/accounts/switch"
+        AgentKind.CODEX -> "/api/codex/accounts/switch"
+        else -> return@withContext false
+    }
+    val body = JSONObject()
+        .put("email", email)
+        .put("saveCurrent", true)
+        .put("restartHub", true)
+        .toString()
+    bridgePost(bridgeAuth, base, body)?.optBoolean("success", false) == true
+}
+
+internal suspend fun saveBridgeAccount(context: Context, kind: AgentKind): Boolean = withContext(Dispatchers.IO) {
+    val base = when (kind) {
+        AgentKind.ANTIGRAVITY -> "/api/agy/accounts/save"
+        AgentKind.CODEX -> "/api/codex/accounts/save"
+        else -> return@withContext false
+    }
+    val bridgeAuth = BridgeProcessManager(context)
+    bridgePost(bridgeAuth, base, "{}")?.optBoolean("success", false) == true
+}
+
+internal suspend fun clearBridgeAccount(context: Context, kind: AgentKind): Boolean = withContext(Dispatchers.IO) {
+    val base = when (kind) {
+        AgentKind.ANTIGRAVITY -> "/api/agy/accounts/clear"
+        AgentKind.CODEX -> "/api/codex/accounts/clear"
+        else -> return@withContext false
+    }
+    val bridgeAuth = BridgeProcessManager(context)
+    bridgePost(bridgeAuth, base, "{}")?.optBoolean("success", false) == true
+}
+
+internal suspend fun deleteBridgeAccount(context: Context, kind: AgentKind, email: String): Boolean = withContext(Dispatchers.IO) {
+    if (email.isBlank()) return@withContext false
+    val base = when (kind) {
+        AgentKind.ANTIGRAVITY -> "/api/agy/accounts/delete"
+        AgentKind.CODEX -> "/api/codex/accounts/delete"
+        else -> return@withContext false
+    }
+    val bridgeAuth = BridgeProcessManager(context)
+    bridgePost(bridgeAuth, base, JSONObject().put("email", email).toString())?.optBoolean("success", false) == true
+}
+
+internal suspend fun uninstallBridgeCli(context: Context, kind: AgentKind): Boolean = withContext(Dispatchers.IO) {
+    val path = when (kind) {
+        AgentKind.ANTIGRAVITY -> "/api/agy/cli/uninstall"
+        AgentKind.CODEX -> "/api/codex/cli/uninstall"
+        else -> return@withContext false
+    }
+    val bridgeAuth = BridgeProcessManager(context)
+    bridgeAuth.ensureStarted()
+    bridgePost(bridgeAuth, path, "{}")?.optBoolean("success", false) == true
+}
+
 /**
  * Installs Antigravity (`agy`) or Codex (`codex`) CLI via the Go bridge with live progress updates.
  */
