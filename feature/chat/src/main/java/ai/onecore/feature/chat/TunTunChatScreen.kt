@@ -3092,7 +3092,7 @@ fun TunTunChatScreen(
                     ) {
                         Text(
                             text = cmd,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
                             modifier = Modifier.padding(10.dp),
                             maxLines = 8,
                             overflow = TextOverflow.Ellipsis,
