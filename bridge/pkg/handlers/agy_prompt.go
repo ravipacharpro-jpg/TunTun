@@ -14,6 +14,7 @@ import (
 
 	"gemini-server/pkg/androiddns"
 	"gemini-server/pkg/procgroup"
+	"gemini-server/pkg/security"
 )
 
 // A single Antigravity prompt, run through `agy --print` and returned as text.
@@ -182,7 +183,17 @@ func (h *Handler) AgyPromptHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) runPromptViaHub(ctx context.Context, req agyPromptRequest) (string, string, error) {
-	_, csrf, _, _ := h.HubManager.GetStatusInfo()
+	csrf := h.HubManager.CurrentCsrf()
+	if csrf == "" {
+		csrf = h.HubManager.FetchCsrfToken()
+	}
+	if csrf == "" {
+		csrf = "true"
+	}
+	header := security.DefaultHeader
+	if strings.TrimSpace(h.SecToken) != "" && !h.HubManager.NoPatch {
+		header = security.BuildFramedHeader(h.SecToken)
+	}
 	baseURL := fmt.Sprintf("http://127.0.0.1:%s/exa.language_server_pb.LanguageServerService", h.HubManager.HubPort)
 	client := &http.Client{Timeout: 30 * time.Second}
 
@@ -193,9 +204,8 @@ func (h *Handler) runPromptViaHub(ctx context.Context, req agyPromptRequest) (st
 			return nil, err
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
-		if csrf != "" {
-			httpReq.Header.Set("x-codeium-csrf-token", csrf)
-		}
+		httpReq.Header.Set("Connect-Protocol-Version", "1")
+		httpReq.Header.Set(header, csrf)
 		resp, err := client.Do(httpReq)
 		if err != nil {
 			return nil, err

@@ -147,14 +147,23 @@ func (h *Handler) StatusHandler(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ModelsHandler(w http.ResponseWriter, r *http.Request) {
 	var out []map[string]interface{}
 	if h.HubManager != nil && h.HubManager.IsRunning() {
-		_, csrf, _, _ := h.HubManager.GetStatusInfo()
+		csrf := h.HubManager.CurrentCsrf()
+		if csrf == "" {
+			csrf = h.HubManager.FetchCsrfToken()
+		}
+		if csrf == "" {
+			csrf = "true"
+		}
+		header := security.DefaultHeader
+		if strings.TrimSpace(h.SecToken) != "" && !h.HubManager.NoPatch {
+			header = security.BuildFramedHeader(h.SecToken)
+		}
 		hubURL := fmt.Sprintf("http://127.0.0.1:%s/exa.language_server_pb.LanguageServerService/GetUserStatus", h.HubManager.HubPort)
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, hubURL, bytes.NewReader([]byte("{}")))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")
-			if csrf != "" {
-				req.Header.Set("x-codeium-csrf-token", csrf)
-			}
+			req.Header.Set("Connect-Protocol-Version", "1")
+			req.Header.Set(header, csrf)
 			client := &http.Client{Timeout: 5 * time.Second}
 			if resp, err := client.Do(req); err == nil {
 				defer resp.Body.Close()

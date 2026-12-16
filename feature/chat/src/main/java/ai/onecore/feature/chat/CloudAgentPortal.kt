@@ -149,6 +149,18 @@ internal suspend fun fetchBridgeAuthStatus(context: Context, kind: AgentKind): B
                 email = accountObj?.optString("email", "").orEmpty()
                 loggedIn = accountObj != null && (email.isNotBlank() || accountObj.optString("type").isNotBlank())
             }
+            if (!loggedIn && installed) {
+                val acctJson = bridgeGet(bridgeAuth, "/api/codex/accounts")
+                val curObj = acctJson?.optJSONObject("current")
+                val curEmail = curObj?.optString("email", "").orEmpty().ifBlank {
+                    acctJson?.optString("current", "").orEmpty()
+                }
+                val curSignedIn = curObj?.optBoolean("signedIn", false) == true
+                if (curSignedIn || curEmail.isNotBlank()) {
+                    email = curEmail
+                    loggedIn = true
+                }
+            }
             BridgeAuthStatus(
                 cliInstalled = installed,
                 signedIn = loggedIn,
