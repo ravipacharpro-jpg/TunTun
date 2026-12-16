@@ -303,17 +303,25 @@ private val VENICE_HEADLESS_JS = """
     }
 
     setTimeout(function() {
-      var sendBtn = document.querySelector('button[type="submit"]') ||
-        Array.from(document.querySelectorAll('button')).find(function(b) {
-          var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '')).toLowerCase();
-          return lbl.includes('send');
-        });
+      var form = el.closest ? el.closest('form') : null;
+      var container = form || (el.parentElement && el.parentElement.parentElement) || document;
+      var btns = Array.from(container.querySelectorAll('button'));
+      var sendBtn = container.querySelector('button[type="submit"]') ||
+        btns.find(function(b) {
+          var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '') + ' ' + (b.innerText || '')).toLowerCase();
+          return lbl.includes('send') || lbl.includes('submit');
+        }) ||
+        btns.filter(function(b) { return !b.disabled && b.offsetParent !== null; }).slice(-1)[0];
       if (sendBtn && !sendBtn.disabled) {
         sendBtn.click();
       } else {
-        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+        el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
       }
-    }, 200);
+      if (window.TunTunVenice) {
+        window.TunTunVenice.onSent(!!sendBtn);
+      }
+    }, 220);
     return true;
   };
 
@@ -349,26 +357,44 @@ internal class VeniceBridgeController {
     var hasInputBox by mutableStateOf(false)
     var toolPreambleSent by mutableStateOf(false)
     var showRawWeb by mutableStateOf(false)
+    private var pendingPromptPayload: String? = null
 
     var onDeltaCallback: ((String) -> Unit)? = null
     var onCompleteCallback: ((String) -> Unit)? = null
     var onErrorCallback: ((String) -> Unit)? = null
 
-    fun sendPrompt(prompt: String, includeToolPreamble: Boolean = !toolPreambleSent) {
-        val wv = webView
-        if (wv == null) {
-            onErrorCallback?.invoke("Venice WebView is not initialized yet. Try again in a moment.")
-            return
+    fun flushPendingIfReady() {
+        val queued = pendingPromptPayload ?: return
+        val wv = webView ?: return
+        if (!isPageReady || !hasInputBox) return
+        pendingPromptPayload = null
+        val quoted = JSONObject.quote(queued)
+        Log.d(TAG_VENICE, "flushPending sending len=${queued.length}")
+        wv.post {
+            wv.evaluateJavascript("window.__tuntunSendToVenice && window.__tuntunSendToVenice($quoted);") { res ->
+                Log.d(TAG_VENICE, "sendPrompt eval=$res")
+            }
         }
+    }
+
+    fun sendPrompt(prompt: String, includeToolPreamble: Boolean = !toolPreambleSent) {
         val payload = if (includeToolPreamble) {
             toolPreambleSent = true
             VENICE_TOOL_PREAMBLE + prompt
         } else {
             prompt
         }
+        val wv = webView
+        Log.d(TAG_VENICE, "sendPrompt wv=${wv != null} ready=$isPageReady hasInput=$hasInputBox len=${payload.length}")
+        if (wv == null || !isPageReady || !hasInputBox) {
+            pendingPromptPayload = payload
+            return
+        }
         val quoted = JSONObject.quote(payload)
         wv.post {
-            wv.evaluateJavascript("window.__tuntunSendToVenice && window.__tuntunSendToVenice($quoted);", null)
+            wv.evaluateJavascript("window.__tuntunSendToVenice && window.__tuntunSendToVenice($quoted);") { res ->
+                Log.d(TAG_VENICE, "sendPrompt eval=$res")
+            }
         }
     }
 
@@ -444,7 +470,13 @@ internal fun VeniceHeadlessHost(
                                 post {
                                     controller.isPageReady = true
                                     controller.hasInputBox = inputPresent
+                                    controller.flushPendingIfReady()
                                 }
+                            }
+
+                            @JavascriptInterface
+                            fun onSent(usedButton: Boolean) {
+                                Log.d(TAG_VENICE, "onSent usedButton=$usedButton")
                             }
 
                             @JavascriptInterface
