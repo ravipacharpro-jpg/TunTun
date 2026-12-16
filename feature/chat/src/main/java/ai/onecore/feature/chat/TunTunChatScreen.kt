@@ -481,6 +481,10 @@ fun TunTunChatScreen(
     var pendingVoiceSend by remember { mutableStateOf(false) }
     val tabStates = remember { androidx.compose.runtime.mutableStateMapOf<String, AgentTabState>() }
     val bridgeAuthCache = remember { androidx.compose.runtime.mutableStateMapOf<AgentKind, BridgeAuthStatus>() }
+    val noTrackController = remember { NoTrackBridgeController() }
+    var noTrackMounted by remember { mutableStateOf(false) }
+    var noTrackAlwaysOn by remember { mutableStateOf(uiPrefs.getBoolean(PREF_NOTRACK_ALWAYS_ON, false)) }
+    var noTrackPendingCmd by remember { mutableStateOf<String?>(null) }
 
     fun tabKeyFor(kind: AgentKind, custom: CustomAgentProfile?): String =
         custom?.id?.let { "custom:$it" } ?: kind.id
@@ -1008,6 +1012,76 @@ fun TunTunChatScreen(
         }
     }
 
+    fun runNoTrackCommandAndContinue(cmd: String) {
+        val ntTab = getOrCreateTab(AgentKind.NOTRACK, null)
+        val step = AgentStep(title = "Terminal: ${cmd.take(64)}", detail = "bash · adb · gh · git", state = TaskStepState.RUNNING)
+        ntTab.liveSteps.add(step)
+        ntTab.isRunning = true
+        scope.launch {
+            val resultText = withContext(Dispatchers.IO) {
+                runNoTrackTerminalCommand(context, bridge, vault, cmd)
+            }
+            val idx = ntTab.liveSteps.indexOfFirst { it.id == step.id }
+            val doneStep = step.copy(state = TaskStepState.COMPLETED, detail = resultText.take(200))
+            if (idx >= 0) ntTab.liveSteps[idx] = doneStep else ntTab.liveSteps.add(doneStep)
+            ntTab.messages.add(
+                ChatMessage(
+                    isUser = true,
+                    agent = AgentKind.NOTRACK,
+                    text = "[Terminal Output]\n```text\n$resultText\n```",
+                )
+            )
+            resolvedHistoryRepo.saveSession(ntTab.currentSessionId, AgentKind.NOTRACK, ntTab.messages.toList())
+            noTrackController.sendPrompt("[Terminal Output]\n```text\n$resultText\n```", includeToolPreamble = false)
+        }
+    }
+
+    LaunchedEffect(noTrackController) {
+        noTrackController.onDeltaCallback = { delta ->
+            val ntTab = getOrCreateTab(AgentKind.NOTRACK, null)
+            ntTab.streamingText = delta
+        }
+        noTrackController.onCompleteCallback = { finalText ->
+            val ntTab = getOrCreateTab(AgentKind.NOTRACK, null)
+            val trackedSteps = ntTab.liveSteps.toList()
+            ntTab.liveSteps.clear()
+            ntTab.streamingText = ""
+            ntTab.displayedStreamText = ""
+            ntTab.messages.add(
+                ChatMessage(
+                    isUser = false,
+                    agent = AgentKind.NOTRACK,
+                    text = finalText,
+                    steps = trackedSteps,
+                )
+            )
+            ntTab.isRunning = false
+            scope.launch {
+                resolvedHistoryRepo.saveSession(ntTab.currentSessionId, AgentKind.NOTRACK, ntTab.messages.toList())
+            }
+            extractShellCommandFromReply(finalText)?.let { cmd ->
+                if (noTrackAlwaysOn) {
+                    runNoTrackCommandAndContinue(cmd)
+                } else {
+                    noTrackPendingCmd = cmd
+                }
+            }
+        }
+        noTrackController.onErrorCallback = { errMsg ->
+            val ntTab = getOrCreateTab(AgentKind.NOTRACK, null)
+            ntTab.isRunning = false
+            ntTab.streamingText = ""
+            ntTab.displayedStreamText = ""
+            ntTab.runError = errMsg
+        }
+    }
+
+    LaunchedEffect(activeAgent, activeCustomAgent) {
+        if (activeAgent == AgentKind.NOTRACK && activeCustomAgent == null) {
+            noTrackMounted = true
+        }
+    }
+
     fun startNewChat(targetTab: AgentTabState = currentTab) {
         targetTab.activeRunJob?.cancel()
         targetTab.activeRunJob = null
@@ -1030,6 +1104,10 @@ fun TunTunChatScreen(
         targetTab.retryPrompt = null
         targetTab.imageGenProgress = null
         targetTab.currentSessionId = resolvedHistoryRepo.newSessionId()
+        if (activeAgent == AgentKind.NOTRACK && activeCustomAgent == null) {
+            noTrackPendingCmd = null
+            noTrackController.resetSession()
+        }
     }
 
     fun openSavedSession(session: ChatSessionSummary) {
@@ -1073,7 +1151,11 @@ fun TunTunChatScreen(
         targetTab.queuedPrompts.clear()
         targetTab.activeRunJob?.cancel()
         targetTab.activeRunJob = null
-        orchestrator.abortSession(targetTab.activeRemoteSessionId)
+        if (targetAgent == AgentKind.NOTRACK) {
+            noTrackController.stopGeneration()
+        } else {
+            orchestrator.abortSession(targetTab.activeRemoteSessionId)
+        }
         targetTab.activeRemoteSessionId = null
         if (targetTab.streamingText.isNotBlank() || targetTab.liveSegments.isNotEmpty()) {
             targetTab.messages.add(
@@ -1200,6 +1282,11 @@ fun TunTunChatScreen(
                     "[Background memory from past chats:\n${recalled.joinToString("\n")}\n]\n\n$promptToAgent"
                 } else {
                     promptToAgent
+                }
+                if (runAgent == AgentKind.NOTRACK && runCustomAgent == null) {
+                    noTrackMounted = true
+                    noTrackController.sendPrompt(effectivePrompt)
+                    return@launch
                 }
                 val activeFlow = if (runCustomAgent != null) {
                     customAgentManager.runPrompt(runCustomAgent, effectivePrompt, runModel, agentMode) { vault.getToken(it) }
@@ -1338,9 +1425,11 @@ fun TunTunChatScreen(
                 }
             } finally {
                 TunTunAgentService.start(context, "OpenCode Workspace active")
-                runTab.liveSteps.clear()
-                runTab.liveSegments.clear()
-                runTab.isRunning = false
+                if (runAgent != AgentKind.NOTRACK) {
+                    runTab.liveSteps.clear()
+                    runTab.liveSegments.clear()
+                    runTab.isRunning = false
+                }
                 runTab.imageGenProgress = null
                 runTab.activeRemoteSessionId = null
                 if (runTab.queuedPrompts.isNotEmpty()) {
@@ -2076,7 +2165,43 @@ fun TunTunChatScreen(
                         )
                     }
                 }
-                if (activeAgent != AgentKind.NOTRACK || activeCustomAgent != null) {
+                    if (activeAgent == AgentKind.NOTRACK && activeCustomAgent == null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                            shape = TunTunTokens.Radii.Card,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (noTrackAlwaysOn) "Terminal Auto-Run: Always On" else "Terminal: Ask Permission",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = if (noTrackController.isPageReady) "NoTrack ready (no login, ads blocked)" else "Connecting NoTrack...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Always On", style = MaterialTheme.typography.labelSmall)
+                                    androidx.compose.material3.Switch(
+                                        checked = noTrackAlwaysOn,
+                                        onCheckedChange = { checked ->
+                                            noTrackAlwaysOn = checked
+                                            uiPrefs.edit().putBoolean(PREF_NOTRACK_ALWAYS_ON, checked).apply()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                     TunTunComposer(
                         value = input,
                         onValueChange = { newVal ->
@@ -2135,7 +2260,6 @@ fun TunTunChatScreen(
                         onStop = { stopCurrentGeneration() },
                         onSend = ::sendCurrentMessage,
                     )
-                }
             },
         ) { padding ->
             Box(
@@ -2143,13 +2267,10 @@ fun TunTunChatScreen(
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                if (activeAgent == AgentKind.NOTRACK && activeCustomAgent == null) {
-                    NoTrackWorkspacePane(
-                        bridge = bridge,
-                        vault = vault,
-                        uiPrefs = uiPrefs,
-                    )
-                } else if (messages.isEmpty()) {
+                if (noTrackMounted) {
+                    NoTrackHeadlessHost(noTrackController)
+                }
+                if (messages.isEmpty()) {
                     val linuxState = moduleInfos.firstOrNull { it.module == ManagedModuleId.LINUX_ENV }?.state
                         ?: ModuleInstallState.NotInstalled
                     val openCodeState = moduleInfos.firstOrNull { it.module == ManagedModuleId.OPENCODE }?.state
@@ -2949,6 +3070,52 @@ fun TunTunChatScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingActionPopup = null }) { Text("Deny") }
+            },
+        )
+    }
+
+    noTrackPendingCmd?.let { cmd ->
+        AlertDialog(
+            onDismissRequest = { noTrackPendingCmd = null },
+            title = { Text("Allow NoTrack to run command?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "NoTrack wants to run this command in TunTun terminal:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        shape = TunTunTokens.Radii.Card,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = cmd,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.padding(10.dp),
+                            maxLines = 8,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = {
+                        noTrackAlwaysOn = true
+                        uiPrefs.edit().putBoolean(PREF_NOTRACK_ALWAYS_ON, true).apply()
+                        noTrackPendingCmd = null
+                        runNoTrackCommandAndContinue(cmd)
+                    }) { Text("Always On") }
+                    Button(onClick = {
+                        noTrackPendingCmd = null
+                        runNoTrackCommandAndContinue(cmd)
+                    }) { Text("Allow once") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { noTrackPendingCmd = null }) { Text("Deny") }
             },
         )
     }

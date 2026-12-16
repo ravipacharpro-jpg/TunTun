@@ -3,156 +3,171 @@ package ai.onecore.feature.chat
 import ai.onecore.core.orchestrator.BridgeProcessManager
 import ai.onecore.core.vault.VaultRepository
 import android.annotation.SuppressLint
-import android.content.SharedPreferences
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Send
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-private const val NOTRACK_CHAT_URL = "https://notrack.ai/chat"
-private const val PREF_NOTRACK_ALWAYS_ON = "notrack_terminal_always_on"
+internal const val NOTRACK_CHAT_URL = "https://notrack.ai/chat"
+internal const val PREF_NOTRACK_ALWAYS_ON = "notrack_terminal_always_on"
 
-private const val NOTRACK_TOOL_PROMPT =
-    "You have access to my Android/Linux terminal (bash, adb, gh, git, python) inside TunTun. " +
-        "Whenever you want me to run a command, output ONLY a ```bash\n<command>\n``` code block and wait for my terminal output."
+internal const val NOTRACK_TOOL_PREAMBLE =
+    "[System: You are connected to the user's Android/Linux terminal in TunTun (bash, adb, gh, git, python). " +
+        "When you need to inspect files or run any command, output a ```bash\n<command>\n``` block and stop so the user can return the terminal output. " +
+        "Keep answers concise and direct.]\n\n"
 
-private val NOTRACK_BRIDGE_JS = """
+private val BLOCKED_AD_DOMAINS = listOf(
+    "statinside.com",
+    "cloudflareinsights.com",
+    "googlesyndication.com",
+    "doubleclick.net",
+    "google-analytics.com",
+    "googletagmanager.com",
+)
+
+private val NOTRACK_HEADLESS_JS = """
 (function() {
-  if (window.__tuntunNoTrackHooked) return;
-  window.__tuntunNoTrackHooked = true;
-  window.__tuntunSeenCmds = window.__tuntunSeenCmds || new Set();
+  if (window.__tuntunHeadlessHooked) return;
+  window.__tuntunHeadlessHooked = true;
+  window.__tuntunBaselineCount = 0;
+  window.__tuntunWaitingReply = false;
+  window.__tuntunLastDelta = '';
 
-  function hashStr(s) {
-    var h = 0;
-    for (var i = 0; i < s.length; i++) {
-      h = ((h << 5) - h) + s.charCodeAt(i);
-      h |= 0;
+  function hidePopupsAndAds() {
+    var selectors = [
+      '[role="dialog"]', '.modal', '.popup', '[class*="banner"]',
+      '[class*="promo"]', '[class*="upgrade"]', '[class*="pricing"]',
+      '[class*="subscribe"]', '[class*="ad-"]', 'iframe[src*="ads"]'
+    ];
+    selectors.forEach(function(sel) {
+      document.querySelectorAll(sel).forEach(function(el) {
+        if (!el.querySelector('textarea')) {
+          el.style.display = 'none';
+        }
+      });
+    });
+  }
+
+  function findChatMessages() {
+    var candidates = Array.from(document.querySelectorAll(
+      '[data-role="assistant"], [data-message-author-role="assistant"], .assistant-message, .message.assistant, [class*="assistant"]'
+    ));
+    if (candidates.length > 0) return candidates;
+    // Fallback: collect message-like blocks inside main chat container
+    var main = document.querySelector('main') || document.body;
+    var blocks = Array.from(main.querySelectorAll('article, [class*="msg"], [class*="message"], [class*="bubble"]'));
+    return blocks.filter(function(b) {
+      var t = (b.innerText || '').trim();
+      return t.length > 0 && !b.querySelector('textarea');
+    });
+  }
+
+  function nodeToMarkdown(node) {
+    if (!node) return '';
+    if (node.nodeType === 3) return node.nodeValue || '';
+    if (node.nodeType !== 1) return '';
+    var tag = node.tagName.toUpperCase();
+    if (tag === 'BUTTON' || tag === 'SVG' || tag === 'SCRIPT' || tag === 'STYLE') return '';
+    if (tag === 'PRE') {
+      var codeEl = node.querySelector('code');
+      var raw = (codeEl ? codeEl.innerText : node.innerText) || '';
+      var cls = (codeEl && codeEl.className) ? codeEl.className : '';
+      var m = cls.match(/language-([a-zA-Z0-9_-]+)/);
+      var lang = m ? m[1] : '';
+      return '\n```' + lang + '\n' + raw.trim() + '\n```\n';
     }
-    return String(h) + ':' + s.length;
+    if (tag === 'CODE') {
+      return '`' + (node.innerText || '') + '`';
+    }
+    if (tag === 'BR') return '\n';
+    var out = '';
+    for (var i = 0; i < node.childNodes.length; i++) {
+      out += nodeToMarkdown(node.childNodes[i]);
+    }
+    if (tag === 'P' || tag === 'DIV' || tag === 'LI' || tag === 'H1' || tag === 'H2' || tag === 'H3') {
+      out += '\n';
+    }
+    return out;
   }
 
-  function isShellBlock(codeEl) {
-    var cls = (codeEl.className || '').toLowerCase();
-    var parentCls = (codeEl.parentElement && codeEl.parentElement.className || '').toLowerCase();
-    var combined = cls + ' ' + parentCls;
-    if (/language-(bash|sh|shell|zsh|console|terminal)/.test(combined)) return true;
-    var text = (codeEl.innerText || '').trim();
-    if (!text || text.length > 2000) return false;
-    return /^(\$\s+|adb\s+|gh\s+|git\s+|ls\b|cd\s+|cat\s+|pwd\b|pkg\s+|curl\s+|python|bash\s+|sh\s+|mkdir\s+|rm\s+|cp\s+|mv\s+|grep\s+|rg\s+)/m.test(text);
-  }
-
-  function attachRunButtons() {
-    var codes = document.querySelectorAll('pre code');
-    codes.forEach(function(codeEl) {
-      var pre = codeEl.parentElement;
-      if (!pre || pre.dataset.tuntunBtn) return;
-      if (!isShellBlock(codeEl)) return;
-      pre.dataset.tuntunBtn = '1';
-      var btn = document.createElement('button');
-      btn.textContent = 'Run in TunTun';
-      btn.type = 'button';
-      btn.style.cssText = 'display:inline-block;margin:4px 0 4px 8px;padding:3px 9px;font-size:11px;border-radius:6px;border:1px solid #22c55e;background:#052e16;color:#86efac;cursor:pointer;';
-      btn.onclick = function(e) {
-        e.preventDefault();
-        e.stopPropagation();
-        var cmd = (codeEl.innerText || '').trim().replace(/^\$\s+/gm, '');
-        if (cmd && window.TunTunBridge) {
-          window.TunTunBridge.onCommandDetected(cmd, true);
-        }
-      };
-      pre.insertAdjacentElement('beforebegin', btn);
+  function isStillGenerating() {
+    var btns = Array.from(document.querySelectorAll('button'));
+    return btns.some(function(b) {
+      var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '')).toLowerCase();
+      return lbl.includes('stop') && b.offsetParent !== null;
     });
   }
 
-  var timers = new Map();
-  function scanForNewCommands() {
-    attachRunButtons();
-    var codes = document.querySelectorAll('pre code');
-    codes.forEach(function(codeEl, idx) {
-      if (!isShellBlock(codeEl)) return;
-      var cmd = (codeEl.innerText || '').trim().replace(/^\$\s+/gm, '');
-      if (!cmd) return;
-      var key = 'b_' + idx;
-      if (timers.has(key)) clearTimeout(timers.get(key));
-      timers.set(key, setTimeout(function() {
-        var latest = (codeEl.innerText || '').trim().replace(/^\$\s+/gm, '');
-        if (!latest) return;
-        var h = hashStr(latest);
-        if (window.__tuntunSeenCmds.has(h)) return;
-        window.__tuntunSeenCmds.add(h);
-        if (window.TunTunBridge) {
-          window.TunTunBridge.onCommandDetected(latest, false);
+  var settleTimer = null;
+  function checkReply() {
+    hidePopupsAndAds();
+    if (!window.__tuntunWaitingReply) return;
+    var msgs = findChatMessages();
+    if (msgs.length <= window.__tuntunBaselineCount) return;
+    var last = msgs[msgs.length - 1];
+    var md = nodeToMarkdown(last).replace(/\n{3,}/g, '\n\n').trim();
+    if (!md) return;
+    if (md !== window.__tuntunLastDelta) {
+      window.__tuntunLastDelta = md;
+      if (window.TunTunNoTrack) {
+        window.TunTunNoTrack.onDelta(md);
+      }
+    }
+    if (settleTimer) clearTimeout(settleTimer);
+    settleTimer = setTimeout(function() {
+      if (!window.__tuntunWaitingReply) return;
+      if (isStillGenerating()) {
+        checkReply();
+        return;
+      }
+      var finalMsgs = findChatMessages();
+      var finalLast = finalMsgs[finalMsgs.length - 1];
+      var finalMd = (finalLast ? nodeToMarkdown(finalLast) : window.__tuntunLastDelta).replace(/\n{3,}/g, '\n\n').trim();
+      if (finalMd) {
+        window.__tuntunWaitingReply = false;
+        if (window.TunTunNoTrack) {
+          window.TunTunNoTrack.onComplete(finalMd);
         }
-      }, 950));
-    });
+      }
+    }, 1100);
   }
 
   var observer = new MutationObserver(function() {
-    scanForNewCommands();
+    checkReply();
   });
   observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-  setTimeout(scanForNewCommands, 1200);
 
-  window.__tuntunInjectPrompt = function(text, autoSend) {
+  window.__tuntunSendToNoTrack = function(text) {
+    hidePopupsAndAds();
     var el = document.querySelector('textarea') || document.querySelector('[contenteditable="true"]');
-    if (!el) return false;
+    if (!el) {
+      if (window.TunTunNoTrack) window.TunTunNoTrack.onError('NoTrack chat input not ready yet. Please wait a moment and retry.');
+      return false;
+    }
+    window.__tuntunBaselineCount = findChatMessages().length;
+    window.__tuntunLastDelta = '';
+    window.__tuntunWaitingReply = true;
+
     el.focus();
     if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
       var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
@@ -167,301 +182,169 @@ private val NOTRACK_BRIDGE_JS = """
       el.textContent = text;
       el.dispatchEvent(new InputEvent('input', { bubbles: true, data: text }));
     }
-    if (autoSend) {
-      setTimeout(function() {
-        var sendBtn = document.querySelector('button[type="submit"]') ||
-          Array.from(document.querySelectorAll('button')).find(function(b) {
-            var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '')).toLowerCase();
-            return lbl.includes('send');
-          });
-        if (sendBtn && !sendBtn.disabled) {
-          sendBtn.click();
-        } else {
-          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-        }
-      }, 150);
-    }
+
+    setTimeout(function() {
+      var sendBtn = document.querySelector('button[type="submit"]') ||
+        Array.from(document.querySelectorAll('button')).find(function(b) {
+          var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '')).toLowerCase();
+          return lbl.includes('send');
+        });
+      if (sendBtn && !sendBtn.disabled) {
+        sendBtn.click();
+      } else {
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+      }
+    }, 180);
     return true;
   };
+
+  window.__tuntunStopNoTrack = function() {
+    window.__tuntunWaitingReply = false;
+    var btns = Array.from(document.querySelectorAll('button'));
+    var stopBtn = btns.find(function(b) {
+      var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '')).toLowerCase();
+      return lbl.includes('stop');
+    });
+    if (stopBtn) stopBtn.click();
+  };
+
+  if (window.TunTunNoTrack) {
+    window.TunTunNoTrack.onReady();
+  }
 })();
 """.trimIndent()
 
+@Stable
+internal class NoTrackBridgeController {
+    var webView: WebView? = null
+    var isPageReady by mutableStateOf(false)
+    var toolPreambleSent by mutableStateOf(false)
+
+    var onDeltaCallback: ((String) -> Unit)? = null
+    var onCompleteCallback: ((String) -> Unit)? = null
+    var onErrorCallback: ((String) -> Unit)? = null
+
+    fun sendPrompt(prompt: String, includeToolPreamble: Boolean = !toolPreambleSent) {
+        val wv = webView
+        if (wv == null || !isPageReady) {
+            onErrorCallback?.invoke("NoTrack WebView is still loading. Try again in a moment.")
+            return
+        }
+        val payload = if (includeToolPreamble) {
+            toolPreambleSent = true
+            NOTRACK_TOOL_PREAMBLE + prompt
+        } else {
+            prompt
+        }
+        val quoted = JSONObject.quote(payload)
+        wv.post {
+            wv.evaluateJavascript("window.__tuntunSendToNoTrack && window.__tuntunSendToNoTrack($quoted);", null)
+        }
+    }
+
+    fun stopGeneration() {
+        webView?.post {
+            webView?.evaluateJavascript("window.__tuntunStopNoTrack && window.__tuntunStopNoTrack();", null)
+        }
+    }
+
+    fun resetSession() {
+        toolPreambleSent = false
+        isPageReady = false
+        webView?.post {
+            webView?.loadUrl(NOTRACK_CHAT_URL)
+        }
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun NoTrackWorkspacePane(
-    bridge: BridgeProcessManager,
-    vault: VaultRepository,
-    uiPrefs: SharedPreferences,
-    modifier: Modifier = Modifier,
+internal fun NoTrackHeadlessHost(
+    controller: NoTrackBridgeController,
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var alwaysOn by remember { mutableStateOf(uiPrefs.getBoolean(PREF_NOTRACK_ALWAYS_ON, false)) }
-    var pendingCommand by remember { mutableStateOf<String?>(null) }
-    var runningCommand by remember { mutableStateOf(false) }
-    var lastCommand by remember { mutableStateOf<String?>(null) }
-    var lastOutput by remember { mutableStateOf<String?>(null) }
-    var showOutputDrawer by remember { mutableStateOf(false) }
-    var pageLoading by remember { mutableStateOf(true) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-    fun injectIntoChat(text: String, autoSend: Boolean) {
-        val wv = webViewRef ?: return
-        val quoted = JSONObject.quote(text)
-        wv.evaluateJavascript("window.__tuntunInjectPrompt && window.__tuntunInjectPrompt($quoted, $autoSend);", null)
-    }
-
-    fun executeCommand(cmd: String, autoReturnToChat: Boolean) {
-        if (runningCommand) return
-        runningCommand = true
-        lastCommand = cmd
-        lastOutput = "Running..."
-        showOutputDrawer = true
-        scope.launch {
-            val resultText = withContext(Dispatchers.IO) {
-                runNoTrackTerminalCommand(context, bridge, vault, cmd)
-            }
-            lastOutput = resultText
-            runningCommand = false
-            if (autoReturnToChat) {
-                val reply = "[Terminal Output]\n```text\n$resultText\n```"
-                injectIntoChat(reply, autoSend = true)
-            }
-        }
-    }
-
-    Column(modifier = modifier.fillMaxSize()) {
-        // Top Terminal Bridge control strip
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.Terminal,
-                    contentDescription = null,
-                    tint = if (alwaysOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (alwaysOn) "Terminal: Always On" else "Terminal: Ask First",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "bash · adb · gh · git",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
-                OutlinedButton(
-                    onClick = { injectIntoChat(NOTRACK_TOOL_PROMPT, autoSend = false) },
-                    modifier = Modifier.heightIn(min = 30.dp),
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Text(" Tool Prompt", style = MaterialTheme.typography.labelSmall)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Always", style = MaterialTheme.typography.labelSmall)
-                    Switch(
-                        checked = alwaysOn,
-                        onCheckedChange = { checked ->
-                            alwaysOn = checked
-                            uiPrefs.edit().putBoolean(PREF_NOTRACK_ALWAYS_ON, checked).apply()
-                        },
-                    )
-                }
-                IconButton(
-                    onClick = { webViewRef?.reload() },
-                    modifier = Modifier.size(30.dp),
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Reload NoTrack", modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-
-        // WebView hosting https://notrack.ai/chat directly without login
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        settings.apply {
-                            javaScriptEnabled = true
-                            domStorageEnabled = true
-                            databaseEnabled = true
-                            useWideViewPort = true
-                            loadWithOverviewMode = true
-                            mediaPlaybackRequiresUserGesture = false
-                            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                            userAgentString =
-                                "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-                        }
-                        addJavascriptInterface(
-                            object {
-                                @JavascriptInterface
-                                fun onCommandDetected(cmd: String, manualTap: Boolean) {
-                                    val clean = cmd.trim()
-                                    if (clean.isEmpty()) return
-                                    post {
-                                        if (alwaysOn) {
-                                            executeCommand(clean, autoReturnToChat = true)
-                                        } else if (pendingCommand == null || manualTap) {
-                                            pendingCommand = clean
-                                        }
-                                    }
-                                }
-                            },
-                            "TunTunBridge",
-                        )
-                        webChromeClient = WebChromeClient()
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                val u = request?.url?.toString().orEmpty()
-                                return !(u.startsWith("https://notrack.ai") || u.startsWith("http://"))
+    Box(modifier = Modifier.size(1.dp).alpha(0f)) {
+        AndroidView(
+            modifier = Modifier.size(1.dp),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        databaseEnabled = true
+                        setSupportMultipleWindows(false)
+                        mediaPlaybackRequiresUserGesture = false
+                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        userAgentString =
+                            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                    }
+                    addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun onReady() {
+                                post { controller.isPageReady = true }
                             }
 
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                pageLoading = false
-                                view?.evaluateJavascript(NOTRACK_BRIDGE_JS, null)
+                            @JavascriptInterface
+                            fun onDelta(text: String) {
+                                post { controller.onDeltaCallback?.invoke(text) }
                             }
-                        }
-                        loadUrl(NOTRACK_CHAT_URL)
-                        webViewRef = this
-                    }
-                },
-            )
-            if (pageLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center).size(28.dp),
-                    strokeWidth = 2.5.dp,
-                )
-            }
-        }
 
-        // Collapsible terminal output bar
-        AnimatedVisibility(visible = showOutputDrawer && lastOutput != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "$ ${lastCommand.orEmpty()}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (!runningCommand && !lastOutput.isNullOrBlank()) {
-                            OutlinedButton(
-                                onClick = {
-                                    injectIntoChat("[Terminal Output]\n```text\n${lastOutput.orEmpty()}\n```", autoSend = true)
-                                },
-                                modifier = Modifier.heightIn(min = 28.dp),
-                            ) {
-                                Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(13.dp))
-                                Text(" Send to Chat", style = MaterialTheme.typography.labelSmall)
+                            @JavascriptInterface
+                            fun onComplete(text: String) {
+                                post { controller.onCompleteCallback?.invoke(text) }
                             }
-                        }
-                        IconButton(onClick = { showOutputDrawer = false }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close output", modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 140.dp)
-                            .background(MaterialTheme.colorScheme.background, TunTunTokens.Radii.Card)
-                            .padding(8.dp)
-                            .verticalScroll(rememberScrollState())
-                            .horizontalScroll(rememberScrollState()),
-                    ) {
-                        Text(
-                            text = lastOutput.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        )
-                    }
-                }
-            }
-        }
-    }
 
-    pendingCommand?.let { cmd ->
-        AlertDialog(
-            onDismissRequest = { pendingCommand = null },
-            title = { Text("Allow NoTrack to run command?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "NoTrack suggested this terminal command in TunTun:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            @JavascriptInterface
+                            fun onError(msg: String) {
+                                post { controller.onErrorCallback?.invoke(msg) }
+                            }
+                        },
+                        "TunTunNoTrack",
                     )
-                    Surface(
-                        shape = TunTunTokens.Radii.Card,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = cmd,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.padding(10.dp),
-                            maxLines = 8,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    webChromeClient = WebChromeClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                            val host = request?.url?.host.orEmpty().lowercase()
+                            if (BLOCKED_AD_DOMAINS.any { host.contains(it) }) {
+                                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                            }
+                            return super.shouldInterceptRequest(view, request)
+                        }
+
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val u = request?.url?.toString().orEmpty()
+                            return !u.startsWith("https://notrack.ai")
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            view?.evaluateJavascript(NOTRACK_HEADLESS_JS, null)
+                        }
                     }
+                    loadUrl(NOTRACK_CHAT_URL)
+                    controller.webView = this
                 }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            alwaysOn = true
-                            uiPrefs.edit().putBoolean(PREF_NOTRACK_ALWAYS_ON, true).apply()
-                            pendingCommand = null
-                            executeCommand(cmd, autoReturnToChat = true)
-                        },
-                    ) { Text("Always On") }
-                    Button(
-                        onClick = {
-                            pendingCommand = null
-                            executeCommand(cmd, autoReturnToChat = true)
-                        },
-                    ) { Text("Allow once") }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingCommand = null }) { Text("Deny") }
             },
         )
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            webViewRef?.destroy()
-            webViewRef = null
+            controller.webView?.destroy()
+            controller.webView = null
         }
     }
 }
 
-private fun runNoTrackTerminalCommand(
+internal fun extractShellCommandFromReply(text: String): String? {
+    val fenceRegex = Regex("```(?:bash|sh|shell|zsh|console|terminal)\\s*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+    val match = fenceRegex.findAll(text).lastOrNull() ?: return null
+    val cmd = match.groupValues[1].trim().replace(Regex("^\\$\\s+", RegexOption.MULTILINE), "")
+    return cmd.takeIf { it.isNotBlank() }
+}
+
+internal fun runNoTrackTerminalCommand(
     context: android.content.Context,
     bridge: BridgeProcessManager,
     vault: VaultRepository,
