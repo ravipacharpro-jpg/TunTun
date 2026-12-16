@@ -12,7 +12,9 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
+import android.webkit.WebStorage
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -351,6 +353,22 @@ internal class VeniceBridgeController {
         hasInputBox = false
         webView?.post {
             webView?.loadUrl(VENICE_AGENT_URL)
+        }
+    }
+
+    fun resetGuestSession() {
+        toolPreambleSent = false
+        isPageReady = false
+        hasInputBox = false
+        val wv = webView
+        wv?.post {
+            CookieManager.getInstance().removeAllCookies {
+                CookieManager.getInstance().flush()
+                WebStorage.getInstance().deleteAllData()
+                wv.clearCache(true)
+                wv.clearHistory()
+                wv.loadUrl(VENICE_AGENT_URL)
+            }
         }
     }
 }

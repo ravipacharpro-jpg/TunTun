@@ -323,6 +323,31 @@ func (h *Handler) runPromptViaHub(ctx context.Context, req agyPromptRequest) (st
 						return txt, cid, nil
 					}
 				}
+				if items, _ := pr["responseItems"].([]interface{}); len(items) > 0 {
+					var sb strings.Builder
+					for _, it := range items {
+						if m, _ := it.(map[string]interface{}); m != nil {
+							if t, _ := m["text"].(string); strings.TrimSpace(t) != "" {
+								sb.WriteString(t)
+							}
+						}
+					}
+					if strings.TrimSpace(sb.String()) != "" {
+						return strings.TrimSpace(sb.String()), cid, nil
+					}
+				}
+			}
+			if em, _ := st["errorMessage"].(map[string]interface{}); em != nil {
+				if errObj, _ := em["error"].(map[string]interface{}); errObj != nil {
+					for _, k := range []string{"userErrorMessage", "shortError", "fullError", "message"} {
+						if msg, _ := errObj[k].(string); strings.TrimSpace(msg) != "" {
+							return "", cid, fmt.Errorf("%s", msg)
+						}
+					}
+				}
+				if msg, _ := em["message"].(string); strings.TrimSpace(msg) != "" {
+					return "", cid, fmt.Errorf("%s", msg)
+				}
 			}
 			if errObj, _ := st["error"].(map[string]interface{}); errObj != nil {
 				if msg, _ := errObj["message"].(string); strings.TrimSpace(msg) != "" {
@@ -333,11 +358,13 @@ func (h *Handler) runPromptViaHub(ctx context.Context, req agyPromptRequest) (st
 		if status != "" && status != "CASCADE_RUN_STATUS_IDLE" {
 			return "", cid, fmt.Errorf("cascade ended with status %s", status)
 		}
-		if sawRunning && status == "CASCADE_RUN_STATUS_IDLE" {
-			return "", cid, fmt.Errorf("cascade finished (%s) with no plannerResponse (%d steps)", status, len(steps))
-		}
-		if time.Since(startTime) > 20*time.Second && status == "CASCADE_RUN_STATUS_IDLE" && len(steps) > 0 {
-			return "", cid, fmt.Errorf("cascade idle after %d steps with no plannerResponse", len(steps))
+		if (sawRunning || time.Since(startTime) > 15*time.Second) && status == "CASCADE_RUN_STATUS_IDLE" && len(steps) > 0 {
+			lastRaw, _ := json.Marshal(steps[len(steps)-1])
+			s := string(lastRaw)
+			if len(s) > 400 {
+				s = s[:400]
+			}
+			return "", cid, fmt.Errorf("cascade idle after %d steps: %s", len(steps), s)
 		}
 	}
 	if lastErr != nil {

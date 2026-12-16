@@ -2200,7 +2200,17 @@ fun TunTunChatScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    TextButton(
+                                        onClick = {
+                                            venicePendingCmd = null
+                                            startNewChat()
+                                            veniceController.resetGuestSession()
+                                            showToast("Venice guest session reset")
+                                        },
+                                    ) {
+                                        Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                    }
                                     TextButton(
                                         onClick = { veniceController.showRawWeb = !veniceController.showRawWeb },
                                     ) {
