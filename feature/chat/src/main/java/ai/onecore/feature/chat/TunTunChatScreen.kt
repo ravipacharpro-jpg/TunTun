@@ -387,6 +387,36 @@ private fun parseSlashInput(text: String): Pair<String, String>? {
     return name to args
 }
 
+private class AgentTabState(
+    initialSessionId: String,
+    initialModel: ModelOption? = null,
+) {
+    var currentSessionId by mutableStateOf(initialSessionId)
+    var chatRemoteSessionId by mutableStateOf<String?>(null)
+    var activeRemoteSessionId by mutableStateOf<String?>(null)
+    val messages = mutableStateListOf<ChatMessage>()
+    val liveSteps = mutableStateListOf<AgentStep>()
+    val liveSegments = mutableStateListOf<ChatSegment>()
+    var isRunning by mutableStateOf(false)
+    var streamingText by mutableStateOf("")
+    var displayedStreamText by mutableStateOf("")
+    var runError by mutableStateOf<String?>(null)
+    var retryPrompt by mutableStateOf<String?>(null)
+    var imageGenProgress by mutableStateOf<Pair<Int, String>?>(null)
+    var activeRunJob: Job? = null
+    val queuedPrompts = mutableStateListOf<Triple<String, String, String?>>()
+    var pendingQuestion by mutableStateOf<PendingQuestion?>(null)
+    var questionSending by mutableStateOf(false)
+    var questionError by mutableStateOf<String?>(null)
+    var pendingPermission by mutableStateOf<PendingPermission?>(null)
+    var permissionSending by mutableStateOf(false)
+    var selectedModel by mutableStateOf<ModelOption?>(initialModel)
+    var availableModels by mutableStateOf<List<ModelOption>>(emptyList())
+    var modelsLoading by mutableStateOf(false)
+    var contextUsage by mutableStateOf<Pair<Int, Int>?>(null)
+    var editingIndex by mutableStateOf<Int?>(null)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TunTunChatScreen(
@@ -405,34 +435,16 @@ fun TunTunChatScreen(
     val moduleInfos by moduleManager.modules.collectAsState()
     val savedSessions by resolvedHistoryRepo.sessions.collectAsState()
     var activeAgent by remember { mutableStateOf(AgentKind.OPENCODE) }
-    var selectedModel by remember { mutableStateOf<ModelOption?>(null) }
     var reasoningLevel by remember { mutableStateOf("Auto") }
     var agentMode by remember { mutableStateOf("build") }
-    var availableModels by remember { mutableStateOf<List<ModelOption>>(emptyList()) }
     var availableIntegrations by remember { mutableStateOf<List<OpenCodeIntegration>>(emptyList()) }
-    var modelsLoading by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
     var showControlMenu by remember { mutableStateOf(false) }
     var controlCommands by remember { mutableStateOf<List<OpenCodeCommand>>(emptyList()) }
     var controlCommandsLoading by remember { mutableStateOf(false) }
-    var currentSessionId by remember { mutableStateOf(resolvedHistoryRepo.newSessionId()) }
     var input by remember { mutableStateOf(TextFieldValue("")) }
     val composerFocus = remember { FocusRequester() }
-    val messages = remember { mutableStateListOf<ChatMessage>() }
-    val liveSteps = remember { mutableStateListOf<AgentStep>() }
-    val liveSegments = remember { mutableStateListOf<ChatSegment>() }
-    var isRunning by remember { mutableStateOf(false) }
-    var streamingText by remember { mutableStateOf("") }
-    var displayedStreamText by remember { mutableStateOf("") }
-    var runError by remember { mutableStateOf<String?>(null) }
-    var retryPrompt by remember { mutableStateOf<String?>(null) }
-    var imageGenProgress by remember { mutableStateOf<Pair<Int, String>?>(null) }
-    var activeRunJob by remember { mutableStateOf<Job?>(null) }
-    var activeRemoteSessionId by remember { mutableStateOf<String?>(null) }
-    var chatRemoteSessionId by remember { mutableStateOf<String?>(null) }
-    var editingIndex by remember { mutableStateOf<Int?>(null) }
     val attachedFiles = remember { mutableStateListOf<AttachedUpload>() }
-    val queuedPrompts = remember { mutableStateListOf<Triple<String, String, String?>>() }
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var showSettingsSheet by remember { mutableStateOf(false) }
@@ -440,7 +452,6 @@ fun TunTunChatScreen(
     var sessionMenuId by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<ChatSessionSummary?>(null) }
     var renameDraft by remember { mutableStateOf("") }
-    var contextUsage by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var showContextDialog by remember { mutableStateOf(false) }
     var showSetupSheet by remember { mutableStateOf(false) }
     var showObscuraSheet by remember { mutableStateOf(false) }
@@ -468,10 +479,49 @@ fun TunTunChatScreen(
     var speechRate by remember { mutableFloatStateOf(uiPrefs.getFloat("tts_speech_rate", 0.90f)) }
     var voiceAutoSend by remember { mutableStateOf(uiPrefs.getBoolean("voice_auto_send", false)) }
     var pendingVoiceSend by remember { mutableStateOf(false) }
-    val agentTabSnapshots = remember {
-        mutableMapOf<String, Pair<Pair<String, String?>, Pair<List<ChatMessage>, ModelOption?>>>()
-    }
+    val tabStates = remember { androidx.compose.runtime.mutableStateMapOf<String, AgentTabState>() }
     val bridgeAuthCache = remember { androidx.compose.runtime.mutableStateMapOf<AgentKind, BridgeAuthStatus>() }
+
+    fun tabKeyFor(kind: AgentKind, custom: CustomAgentProfile?): String =
+        custom?.id?.let { "custom:$it" } ?: kind.id
+
+    fun restoreModelFor(kind: AgentKind, custom: CustomAgentProfile?): ModelOption? {
+        if (custom != null) {
+            val m = custom.defaultModel.ifBlank { custom.models.firstOrNull().orEmpty() }
+            return if (m.isNotBlank()) ModelOption("custom:${custom.id}", m, m, isFree = true, supportsReasoning = false) else null
+        }
+        val suffix = if (kind == AgentKind.OPENCODE) "" else "_${kind.id}"
+        val savedPid = uiPrefs.getString("sel_model_provider$suffix", null) ?: return null
+        if (savedPid.startsWith("custom:")) return null
+        if (kind == AgentKind.CODEX && savedPid != "codex") return null
+        if (kind == AgentKind.ANTIGRAVITY && savedPid != "antigravity") return null
+        if (kind == AgentKind.OPENCODE && (savedPid == "codex" || savedPid == "antigravity")) return null
+        val savedId = uiPrefs.getString("sel_model_id$suffix", null) ?: return null
+        val savedName = uiPrefs.getString("sel_model_name$suffix", null) ?: savedId
+        return ModelOption(
+            providerId = savedPid,
+            modelId = savedId,
+            displayName = savedName,
+            isFree = uiPrefs.getBoolean("sel_model_free$suffix", true),
+            supportsReasoning = uiPrefs.getBoolean("sel_model_reason$suffix", false),
+        )
+    }
+
+    fun getOrCreateTab(kind: AgentKind, custom: CustomAgentProfile?): AgentTabState {
+        val key = tabKeyFor(kind, custom)
+        return tabStates.getOrPut(key) {
+            AgentTabState(
+                initialSessionId = resolvedHistoryRepo.newSessionId(),
+                initialModel = restoreModelFor(kind, custom),
+            )
+        }
+    }
+
+    val currentTab = getOrCreateTab(activeAgent, activeCustomAgent)
+    val messages = currentTab.messages
+    val liveSteps = currentTab.liveSteps
+    val liveSegments = currentTab.liveSegments
+    val queuedPrompts = currentTab.queuedPrompts
     DisposableEffect(context) {
         val voiceCmdReceiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -493,11 +543,6 @@ fun TunTunChatScreen(
     }
     var agentAccessMode by remember { mutableStateOf(uiPrefs.getString("agent_access_mode", "full") ?: "full") }
     var pendingActionPopup by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
-    var pendingQuestion by remember { mutableStateOf<PendingQuestion?>(null) }
-    var questionSending by remember { mutableStateOf(false) }
-    var questionError by remember { mutableStateOf<String?>(null) }
-    var pendingPermission by remember { mutableStateOf<PendingPermission?>(null) }
-    var permissionSending by remember { mutableStateOf(false) }
 
     BackHandler(
         enabled = showSettingsSheet || showSetupSheet || showObscuraSheet || showGitHubSignIn || showContextDialog || drawerState.isOpen,
@@ -589,22 +634,8 @@ fun TunTunChatScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    fun restoreOpenCodeModel(): ModelOption? {
-        val savedPid = uiPrefs.getString("sel_model_provider", null) ?: return null
-        if (savedPid.startsWith("custom:")) return null
-        val savedId = uiPrefs.getString("sel_model_id", null) ?: return null
-        val savedName = uiPrefs.getString("sel_model_name", null) ?: savedId
-        return ModelOption(
-            providerId = savedPid,
-            modelId = savedId,
-            displayName = savedName,
-            isFree = uiPrefs.getBoolean("sel_model_free", true),
-            supportsReasoning = uiPrefs.getBoolean("sel_model_reason", false),
-        )
-    }
-
     LaunchedEffect(Unit) {
-        selectedModel = restoreOpenCodeModel()
+        getOrCreateTab(AgentKind.OPENCODE, null)
         reasoningLevel = uiPrefs.getString("reasoning_level", "Auto") ?: "Auto"
         agentMode = uiPrefs.getString("agent_mode", "build") ?: "build"
 
@@ -618,14 +649,15 @@ fun TunTunChatScreen(
 
     LaunchedEffect(Unit) {
         if (moduleManager.isInstalled(ManagedModuleId.OPENCODE)) {
+            val openCodeTab = getOrCreateTab(AgentKind.OPENCODE, null)
             BridgeCatalog.warmUpOpenCode(bridge)
             val m = BridgeCatalog.fetchOpenCodeModels(bridge)
             if (m.isNotEmpty()) {
-                availableModels = m
-                selectedModel?.let { current ->
+                openCodeTab.availableModels = m
+                openCodeTab.selectedModel?.let { current ->
                     val fresh = m.firstOrNull { it.providerId == current.providerId && it.modelId == current.modelId }
                     if (fresh != null) {
-                        selectedModel = fresh
+                        openCodeTab.selectedModel = fresh
                     }
                 }
             }
@@ -850,25 +882,26 @@ fun TunTunChatScreen(
         tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, messageId)
     }
 
-    fun loadModels(forAgent: AgentKind = activeAgent) {
-        modelsLoading = true
+    fun loadModels(forAgent: AgentKind = activeAgent, forCustom: CustomAgentProfile? = activeCustomAgent) {
+        val targetTab = getOrCreateTab(forAgent, forCustom)
+        targetTab.modelsLoading = true
         scope.launch {
             when {
-                activeCustomAgent != null -> {}
+                forCustom != null -> {}
                 forAgent == AgentKind.CODEX -> {
-                    availableModels = fetchCodexModels(context)
+                    targetTab.availableModels = fetchCodexModels(context)
                 }
                 forAgent == AgentKind.ANTIGRAVITY -> {
-                    availableModels = fetchAgyModels(context)
+                    targetTab.availableModels = fetchAgyModels(context)
                 }
                 else -> {
                     val m = BridgeCatalog.fetchOpenCodeModels(bridge)
                     if (m.isNotEmpty()) {
-                        availableModels = m
-                        selectedModel?.let { current ->
+                        targetTab.availableModels = m
+                        targetTab.selectedModel?.let { current ->
                             val fresh = m.firstOrNull { it.providerId == current.providerId && it.modelId == current.modelId }
                             if (fresh != null) {
-                                selectedModel = fresh
+                                targetTab.selectedModel = fresh
                             }
                         }
                     }
@@ -876,64 +909,41 @@ fun TunTunChatScreen(
                     if (integ.isNotEmpty()) availableIntegrations = integ
                 }
             }
-            modelsLoading = false
+            targetTab.modelsLoading = false
         }
     }
 
     fun switchAgent(kind: AgentKind, custom: CustomAgentProfile?) {
-        val currentKey = activeCustomAgent?.id ?: activeAgent.id
-        val targetKey = custom?.id ?: kind.id
+        val currentKey = tabKeyFor(activeAgent, activeCustomAgent)
+        val targetKey = tabKeyFor(kind, custom)
         if (currentKey == targetKey && activeAgent == kind) return
 
-        // Non-destructive switch: snapshot current agent's session without killing background runs.
-        val snapSessionId = currentSessionId
+        // Non-destructive switch: each agent tab keeps its own isolated AgentTabState,
+        // so background runs keep streaming/finishing strictly inside their own tab.
+        val prevTab = getOrCreateTab(activeAgent, activeCustomAgent)
+        val snapSessionId = prevTab.currentSessionId
         val snapAgent = activeAgent
-        val snapMessages = messages.toList()
-        val snapRemoteId = chatRemoteSessionId
-        agentTabSnapshots[currentKey] = (snapSessionId to snapRemoteId) to (snapMessages to selectedModel)
+        val snapMessages = prevTab.messages.toList()
+        val snapRemoteId = prevTab.chatRemoteSessionId
+        val snapCustomId = activeCustomAgent?.id
         if (snapMessages.isNotEmpty()) {
             scope.launch {
                 runCatching {
-                    resolvedHistoryRepo.saveSession(snapSessionId, snapAgent, snapMessages, snapRemoteId)
+                    resolvedHistoryRepo.saveSession(snapSessionId, snapAgent, snapMessages, snapRemoteId, customAgentId = snapCustomId)
                 }
             }
         }
 
-        streamingText = ""
-        displayedStreamText = ""
-        imageGenProgress = null
-        liveSteps.clear()
-        liveSegments.clear()
-
         activeCustomAgent = custom
         activeAgent = kind
-
-        val restored = agentTabSnapshots[targetKey]
-        messages.clear()
-        if (restored != null) {
-            currentSessionId = restored.first.first
-            chatRemoteSessionId = restored.first.second
-            messages.addAll(restored.second.first)
-            selectedModel = restored.second.second
-        } else {
-            currentSessionId = resolvedHistoryRepo.newSessionId()
-            chatRemoteSessionId = null
-            selectedModel = runCatching {
-                if (custom != null) {
-                    val m = custom.defaultModel.ifBlank { custom.models.firstOrNull().orEmpty() }
-                    if (m.isNotBlank()) ModelOption("custom:${custom.id}", m, m, isFree = true, supportsReasoning = false) else null
-                } else {
-                    restoreOpenCodeModel()
-                }
-            }.getOrNull()
-        }
-        if (custom == null && availableModels.isEmpty()) {
-            runCatching { loadModels() }
+        val nextTab = getOrCreateTab(kind, custom)
+        if (custom == null && nextTab.availableModels.isEmpty() && !nextTab.modelsLoading) {
+            runCatching { loadModels(kind, null) }
         }
     }
 
-    LaunchedEffect(isRunning, drawerState.isOpen, showSettingsSheet) {
-        if (!isRunning) {
+    LaunchedEffect(currentTab.isRunning, drawerState.isOpen, showSettingsSheet) {
+        if (!currentTab.isRunning) {
             customAgents = customAgentManager.loadAgents()
         }
     }
@@ -966,8 +976,8 @@ fun TunTunChatScreen(
         }
     }
 
-    LaunchedEffect(messages.size, displayedStreamText.length / 8, liveSteps.size, liveSegments.size, liveSegments.lastOrNull(), isRunning) {
-        if (!isRunning || listState.isScrollInProgress) return@LaunchedEffect
+    LaunchedEffect(currentTab, messages.size, currentTab.displayedStreamText.length / 8, liveSteps.size, liveSegments.size, liveSegments.lastOrNull(), currentTab.isRunning) {
+        if (!currentTab.isRunning || listState.isScrollInProgress) return@LaunchedEffect
         val total = listState.layoutInfo.totalItemsCount
         // Follow the stream only while the user is still genuinely at the bottom.
         if (total > 0 && chatListNearBottom()) {
@@ -975,102 +985,114 @@ fun TunTunChatScreen(
         }
     }
 
-    LaunchedEffect(streamingText, isRunning) {
-        if (!isRunning || streamingText.isEmpty()) {
-            displayedStreamText = ""
+    LaunchedEffect(currentTab, currentTab.streamingText, currentTab.isRunning) {
+        if (!currentTab.isRunning || currentTab.streamingText.isEmpty()) {
+            currentTab.displayedStreamText = ""
             return@LaunchedEffect
         }
-        if (displayedStreamText.length > streamingText.length || !streamingText.startsWith(displayedStreamText)) {
-            displayedStreamText = streamingText
+        if (currentTab.displayedStreamText.length > currentTab.streamingText.length || !currentTab.streamingText.startsWith(currentTab.displayedStreamText)) {
+            currentTab.displayedStreamText = currentTab.streamingText
             return@LaunchedEffect
         }
-        while (displayedStreamText.length < streamingText.length) {
-            val remaining = streamingText.length - displayedStreamText.length
+        while (currentTab.displayedStreamText.length < currentTab.streamingText.length) {
+            val remaining = currentTab.streamingText.length - currentTab.displayedStreamText.length
             val step = (remaining / 4).coerceIn(2, 14)
-            displayedStreamText = streamingText.take(displayedStreamText.length + step)
+            currentTab.displayedStreamText = currentTab.streamingText.take(currentTab.displayedStreamText.length + step)
             delay(14L)
         }
     }
 
-    fun startNewChat() {
-        activeRunJob?.cancel()
-        activeRunJob = null
-        activeRemoteSessionId = null
-        chatRemoteSessionId = null
-        isRunning = false
-        streamingText = ""
-        editingIndex = null
-        messages.clear()
-        liveSteps.clear()
-        liveSegments.clear()
-        liveSegments.clear()
-        queuedPrompts.clear()
-        pendingQuestion = null
-        questionSending = false
-        questionError = null
-        pendingPermission = null
-        permissionSending = false
-        runError = null
-        retryPrompt = null
-        currentSessionId = resolvedHistoryRepo.newSessionId()
+    fun startNewChat(targetTab: AgentTabState = currentTab) {
+        targetTab.activeRunJob?.cancel()
+        targetTab.activeRunJob = null
+        targetTab.activeRemoteSessionId = null
+        targetTab.chatRemoteSessionId = null
+        targetTab.isRunning = false
+        targetTab.streamingText = ""
+        targetTab.displayedStreamText = ""
+        targetTab.editingIndex = null
+        targetTab.messages.clear()
+        targetTab.liveSteps.clear()
+        targetTab.liveSegments.clear()
+        targetTab.queuedPrompts.clear()
+        targetTab.pendingQuestion = null
+        targetTab.questionSending = false
+        targetTab.questionError = null
+        targetTab.pendingPermission = null
+        targetTab.permissionSending = false
+        targetTab.runError = null
+        targetTab.retryPrompt = null
+        targetTab.imageGenProgress = null
+        targetTab.currentSessionId = resolvedHistoryRepo.newSessionId()
     }
 
     fun openSavedSession(session: ChatSessionSummary) {
         scope.launch {
             val loaded = resolvedHistoryRepo.loadMessages(session.id)
-            messages.clear()
-            messages.addAll(loaded)
-            liveSteps.clear()
-        liveSegments.clear()
-            liveSegments.clear()
-            streamingText = ""
-            displayedStreamText = ""
-            pendingQuestion = null
-            questionSending = false
-            questionError = null
-            pendingPermission = null
-            permissionSending = false
-            currentSessionId = session.id
-            chatRemoteSessionId = session.remoteSessionId
-            activeRemoteSessionId = null
-            activeAgent = session.agent
-            activeCustomAgent = if (session.customAgentId != null) {
+            val targetCustom = if (session.customAgentId != null) {
                 customAgents.firstOrNull { it.id == session.customAgentId }
             } else {
                 null
             }
+            val targetTab = getOrCreateTab(session.agent, targetCustom)
+            targetTab.activeRunJob?.cancel()
+            targetTab.activeRunJob = null
+            targetTab.isRunning = false
+            targetTab.messages.clear()
+            targetTab.messages.addAll(loaded)
+            targetTab.liveSteps.clear()
+            targetTab.liveSegments.clear()
+            targetTab.streamingText = ""
+            targetTab.displayedStreamText = ""
+            targetTab.pendingQuestion = null
+            targetTab.questionSending = false
+            targetTab.questionError = null
+            targetTab.pendingPermission = null
+            targetTab.permissionSending = false
+            targetTab.runError = null
+            targetTab.retryPrompt = null
+            targetTab.imageGenProgress = null
+            targetTab.currentSessionId = session.id
+            targetTab.chatRemoteSessionId = session.remoteSessionId
+            targetTab.activeRemoteSessionId = null
+            activeAgent = session.agent
+            activeCustomAgent = targetCustom
+            if (targetCustom == null && targetTab.availableModels.isEmpty() && !targetTab.modelsLoading) {
+                loadModels(session.agent, null)
+            }
         }
     }
 
-    fun stopCurrentGeneration() {
-        queuedPrompts.clear()
-        activeRunJob?.cancel()
-        activeRunJob = null
-        orchestrator.abortSession(activeRemoteSessionId)
-        activeRemoteSessionId = null
-        if (streamingText.isNotBlank() || liveSegments.isNotEmpty()) {
-            messages.add(
+    fun stopCurrentGeneration(targetTab: AgentTabState = currentTab, targetAgent: AgentKind = activeAgent, targetCustomId: String? = activeCustomAgent?.id) {
+        targetTab.queuedPrompts.clear()
+        targetTab.activeRunJob?.cancel()
+        targetTab.activeRunJob = null
+        orchestrator.abortSession(targetTab.activeRemoteSessionId)
+        targetTab.activeRemoteSessionId = null
+        if (targetTab.streamingText.isNotBlank() || targetTab.liveSegments.isNotEmpty()) {
+            targetTab.messages.add(
                 ChatMessage(
                     isUser = false,
-                    agent = activeAgent,
-                    text = streamingText,
-                    steps = liveSteps.toList(),
-                    segments = liveSegments.toList(),
+                    agent = targetAgent,
+                    text = targetTab.streamingText,
+                    steps = targetTab.liveSteps.toList(),
+                    segments = targetTab.liveSegments.toList(),
                 )
             )
-            val sid = currentSessionId
-            scope.launch { resolvedHistoryRepo.saveSession(sid, activeAgent, messages.toList()) }
+            val sid = targetTab.currentSessionId
+            val snapshot = targetTab.messages.toList()
+            scope.launch { resolvedHistoryRepo.saveSession(sid, targetAgent, snapshot, customAgentId = targetCustomId) }
         }
-        streamingText = ""
-        liveSteps.clear()
-        liveSegments.clear()
-        liveSegments.clear()
-        pendingQuestion = null
-        questionSending = false
-        questionError = null
-        pendingPermission = null
-        permissionSending = false
-        isRunning = false
+        targetTab.streamingText = ""
+        targetTab.displayedStreamText = ""
+        targetTab.liveSteps.clear()
+        targetTab.liveSegments.clear()
+        targetTab.pendingQuestion = null
+        targetTab.questionSending = false
+        targetTab.questionError = null
+        targetTab.pendingPermission = null
+        targetTab.permissionSending = false
+        targetTab.isRunning = false
     }
 
     fun dispatchPrompt(
@@ -1081,6 +1103,9 @@ fun TunTunChatScreen(
         alreadyAddedToChat: Boolean = false,
         commandName: String? = null,
         commandText: String = "",
+        targetTab: AgentTabState = currentTab,
+        targetAgent: AgentKind = activeAgent,
+        targetCustomAgent: CustomAgentProfile? = activeCustomAgent,
     ) {
         if (promptToAgent.isEmpty()) return
         if (!bypassLimitedCheck && agentAccessMode == "limited") {
@@ -1092,114 +1117,118 @@ fun TunTunChatScreen(
             }
         }
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        runError = null
-        retryPrompt = null
-        if (isRunning && !alreadyAddedToChat) {
+        val runTab = targetTab
+        val runAgent = targetAgent
+        val runCustomAgent = targetCustomAgent
+        val runModel = runTab.selectedModel
+        runTab.runError = null
+        runTab.retryPrompt = null
+        if (runTab.isRunning && !alreadyAddedToChat) {
             // Freeze the in-flight answer before the new user bubble so the order stays
             // reply -> user -> next reply (never user -> old reply continuing underneath).
-            if (streamingText.isNotBlank() || liveSegments.isNotEmpty() || liveSteps.isNotEmpty()) {
-                val frozenSegments = if (liveSegments.isNotEmpty()) {
-                    liveSegments.toList()
+            if (runTab.streamingText.isNotBlank() || runTab.liveSegments.isNotEmpty() || runTab.liveSteps.isNotEmpty()) {
+                val frozenSegments = if (runTab.liveSegments.isNotEmpty()) {
+                    runTab.liveSegments.toList()
                 } else {
                     buildList {
-                        if (liveSteps.isNotEmpty()) add(ChatSegment.Steps(liveSteps.toList()))
-                        if (streamingText.isNotBlank()) add(ChatSegment.Text(streamingText.trim()))
+                        if (runTab.liveSteps.isNotEmpty()) add(ChatSegment.Steps(runTab.liveSteps.toList()))
+                        if (runTab.streamingText.isNotBlank()) add(ChatSegment.Text(runTab.streamingText.trim()))
                     }
                 }
-                messages.add(
+                runTab.messages.add(
                     ChatMessage(
                         isUser = false,
-                        agent = activeAgent,
-                        text = streamingText.trim(),
-                        steps = liveSteps.toList(),
+                        agent = runAgent,
+                        text = runTab.streamingText.trim(),
+                        steps = runTab.liveSteps.toList(),
                         segments = frozenSegments,
                     )
                 )
-                streamingText = ""
-                liveSteps.clear()
-        liveSegments.clear()
-                liveSegments.clear()
+                runTab.streamingText = ""
+                runTab.displayedStreamText = ""
+                runTab.liveSteps.clear()
+                runTab.liveSegments.clear()
             }
             // AntiGem-style steering: a message typed mid-run goes straight into the live OpenCode
             // session (delivered before the next model call) instead of waiting in a local queue.
-            val steerSession = activeRemoteSessionId ?: chatRemoteSessionId
-            if (activeAgent == AgentKind.OPENCODE && activeCustomAgent == null && !steerSession.isNullOrBlank()) {
-                val steeredMsg = ChatMessage(isUser = true, agent = activeAgent, text = displayPrompt, imagePath = userImagePath)
-                messages.add(steeredMsg)
+            val steerSession = runTab.activeRemoteSessionId ?: runTab.chatRemoteSessionId
+            if (runAgent == AgentKind.OPENCODE && runCustomAgent == null && !steerSession.isNullOrBlank()) {
+                val steeredMsg = ChatMessage(isUser = true, agent = runAgent, text = displayPrompt, imagePath = userImagePath)
+                runTab.messages.add(steeredMsg)
                 scope.launch {
                     val sent = orchestrator.steer(steerSession, promptToAgent)
                     if (sent.isFailure) {
-                        messages.removeAll { it.id == steeredMsg.id }
+                        runTab.messages.removeAll { it.id == steeredMsg.id }
                         // Keep the message instead of losing it when the live run cannot take it.
-                        queuedPrompts.add(Triple(promptToAgent, displayPrompt, userImagePath))
+                        runTab.queuedPrompts.add(Triple(promptToAgent, displayPrompt, userImagePath))
                     }
                 }
                 return
             }
-            queuedPrompts.add(Triple(promptToAgent, displayPrompt, userImagePath))
+            runTab.queuedPrompts.add(Triple(promptToAgent, displayPrompt, userImagePath))
             return
         }
-        val editIdx = editingIndex
-        if (editIdx != null && editIdx in messages.indices) {
-            while (messages.size > editIdx) {
-                messages.removeAt(messages.lastIndex)
+        val editIdx = runTab.editingIndex
+        if (editIdx != null && editIdx in runTab.messages.indices) {
+            while (runTab.messages.size > editIdx) {
+                runTab.messages.removeAt(runTab.messages.lastIndex)
             }
-            editingIndex = null
+            runTab.editingIndex = null
         }
         if (!alreadyAddedToChat) {
-            messages.add(ChatMessage(isUser = true, agent = activeAgent, text = displayPrompt, imagePath = userImagePath))
+            runTab.messages.add(ChatMessage(isUser = true, agent = runAgent, text = displayPrompt, imagePath = userImagePath))
         }
-        liveSteps.clear()
-        liveSegments.clear()
-        liveSegments.clear()
-        streamingText = ""
-        activeRemoteSessionId = null
-        isRunning = true
-        val sessionIdForRun = currentSessionId
-        activeRunJob = scope.launch {
-            TunTunAgentService.start(context, "${selectedModel?.displayName ?: "OpenCode"} · ${agentMode.replaceFirstChar { it.uppercase() }}")
+        runTab.liveSteps.clear()
+        runTab.liveSegments.clear()
+        runTab.streamingText = ""
+        runTab.displayedStreamText = ""
+        runTab.activeRemoteSessionId = null
+        runTab.isRunning = true
+        val sessionIdForRun = runTab.currentSessionId
+        runTab.activeRunJob = scope.launch {
+            TunTunAgentService.start(context, "${runModel?.displayName ?: runAgent.displayName} · ${agentMode.replaceFirstChar { it.uppercase() }}")
             try {
-                resolvedHistoryRepo.saveSession(sessionIdForRun, activeAgent, messages.toList(), customAgentId = activeCustomAgent?.id)
+                resolvedHistoryRepo.saveSession(sessionIdForRun, runAgent, runTab.messages.toList(), customAgentId = runCustomAgent?.id)
                 val recalled = resolvedHistoryRepo.findRelevantSnippets(promptToAgent, excludeSessionId = sessionIdForRun)
                 val effectivePrompt = if (recalled.isNotEmpty()) {
                     "[Background memory from past chats:\n${recalled.joinToString("\n")}\n]\n\n$promptToAgent"
                 } else {
                     promptToAgent
                 }
-                val activeFlow = if (activeCustomAgent != null) {
-                    customAgentManager.runPrompt(activeCustomAgent!!, effectivePrompt, selectedModel, agentMode) { vault.getToken(it) }
+                val activeFlow = if (runCustomAgent != null) {
+                    customAgentManager.runPrompt(runCustomAgent, effectivePrompt, runModel, agentMode) { vault.getToken(it) }
                 } else {
-                    orchestrator.dispatch(activeAgent, effectivePrompt, manifest, selectedModel, reasoningLevel, agentMode, chatRemoteSessionId, commandName = commandName, commandText = commandText) { vault.getToken(it) }
+                    orchestrator.dispatch(runAgent, effectivePrompt, manifest, runModel, reasoningLevel, agentMode, runTab.chatRemoteSessionId, commandName = commandName, commandText = commandText) { vault.getToken(it) }
                 }
                 try {
                 activeFlow.collect { event ->
                     when (event) {
                         is OrchestratorEvent.SessionStarted -> {
-                            activeRemoteSessionId = event.sessionId
-                            chatRemoteSessionId = event.sessionId
+                            runTab.activeRemoteSessionId = event.sessionId
+                            runTab.chatRemoteSessionId = event.sessionId
                         }
                         is OrchestratorEvent.StepUpdate -> {
-                            val idx = liveSteps.indexOfFirst { it.id == event.step.id }
+                            val idx = runTab.liveSteps.indexOfFirst { it.id == event.step.id }
                             // Keep each step in the same phase it first appeared in: tools that ran
                             // before any text stay above the reply, later ones appear below it.
                             val phase = if (idx >= 0) {
-                                liveSteps[idx].phase
-                            } else if (streamingText.isNotBlank()) {
+                                runTab.liveSteps[idx].phase
+                            } else if (runTab.streamingText.isNotBlank()) {
                                 1
                             } else {
                                 0
                             }
                             val step = event.step.copy(phase = phase)
-                            if (idx >= 0) liveSteps[idx] = step else liveSteps.add(step)
+                            if (idx >= 0) runTab.liveSteps[idx] = step else runTab.liveSteps.add(step)
                         }
                         is OrchestratorEvent.ContentDelta -> {
                             // A run can produce several assistant blocks. The orchestrator normally sends the
                             // full accumulated text, but if it sends a fresh block, keep the earlier text too —
                             // otherwise the previous answer vanishes as soon as a new message arrives.
                             val incoming = event.text.trim()
-                            val current = streamingText.trim()
+                            val current = runTab.streamingText.trim()
                             if (incoming.isNotBlank()) {
-                                streamingText = when {
+                                runTab.streamingText = when {
                                     current.isBlank() -> incoming
                                     incoming.startsWith(current) -> incoming
                                     current.startsWith(incoming) -> current
@@ -1210,11 +1239,11 @@ fun TunTunChatScreen(
                             }
                         }
                         is OrchestratorEvent.TimelineUpdate -> {
-                            liveSegments.clear()
-                            liveSegments.addAll(event.segments)
+                            runTab.liveSegments.clear()
+                            runTab.liveSegments.addAll(event.segments)
                         }
                         is OrchestratorEvent.ImageProgress -> {
-                            imageGenProgress = event.percent to event.status
+                            runTab.imageGenProgress = event.percent to event.status
                         }
                         is OrchestratorEvent.NeedsToken -> {
                             pendingTokenRequest = TokenRequestPayload(
@@ -1226,42 +1255,42 @@ fun TunTunChatScreen(
                             )
                         }
                         is OrchestratorEvent.QuestionAsked -> {
-                            pendingQuestion = event.question
-                            questionSending = false
-                            questionError = null
+                            runTab.pendingQuestion = event.question
+                            runTab.questionSending = false
+                            runTab.questionError = null
                         }
                         is OrchestratorEvent.QuestionClosed -> {
-                            if (event.formId.isBlank() || pendingQuestion?.formId == event.formId) {
-                                pendingQuestion = null
+                            if (event.formId.isBlank() || runTab.pendingQuestion?.formId == event.formId) {
+                                runTab.pendingQuestion = null
                             }
-                            questionSending = false
+                            runTab.questionSending = false
                         }
                         is OrchestratorEvent.PermissionAsked -> {
-                            pendingPermission = event.permission
-                            permissionSending = false
+                            runTab.pendingPermission = event.permission
+                            runTab.permissionSending = false
                         }
                         is OrchestratorEvent.PermissionClosed -> {
-                            if (event.permissionId.isBlank() || pendingPermission?.permissionId == event.permissionId) {
-                                pendingPermission = null
+                            if (event.permissionId.isBlank() || runTab.pendingPermission?.permissionId == event.permissionId) {
+                                runTab.pendingPermission = null
                             }
-                            permissionSending = false
+                            runTab.permissionSending = false
                         }
                         is OrchestratorEvent.Completed -> {
-                            pendingQuestion = null
-                            questionSending = false
-                            pendingPermission = null
-                            permissionSending = false
+                            runTab.pendingQuestion = null
+                            runTab.questionSending = false
+                            runTab.pendingPermission = null
+                            runTab.permissionSending = false
                             // Carry the phase each step had on screen into the stored message, so
                             // before/after-text cards keep their order after the live feed disappears.
-                            val trackedSteps = liveSteps.toList()
-                            val trackedSegments = liveSegments.toList()
-                            liveSteps.clear()
-        liveSegments.clear()
-                            liveSegments.clear()
-                            val streamed = streamingText.trim()
-                            streamingText = ""
-                            imageGenProgress = null
-                            activeRemoteSessionId = null
+                            val trackedSteps = runTab.liveSteps.toList()
+                            val trackedSegments = runTab.liveSegments.toList()
+                            runTab.liveSteps.clear()
+                            runTab.liveSegments.clear()
+                            val streamed = runTab.streamingText.trim()
+                            runTab.streamingText = ""
+                            runTab.displayedStreamText = ""
+                            runTab.imageGenProgress = null
+                            runTab.activeRemoteSessionId = null
                             // Never drop text that was already on screen if the final message arrives empty.
                             val baseMessage = if (event.finalMessage.text.isBlank() && streamed.isNotBlank()) {
                                 event.finalMessage.copy(text = streamed)
@@ -1272,9 +1301,9 @@ fun TunTunChatScreen(
                                 steps = if (baseMessage.steps.isEmpty() && trackedSteps.isNotEmpty()) trackedSteps else baseMessage.steps,
                                 segments = if (baseMessage.segments.isEmpty() && trackedSegments.isNotEmpty()) trackedSegments else baseMessage.segments,
                             )
-                            messages.add(finalMessage)
-                            resolvedHistoryRepo.saveSession(sessionIdForRun, activeAgent, messages.toList(), customAgentId = activeCustomAgent?.id)
-                            isRunning = false
+                            runTab.messages.add(finalMessage)
+                            resolvedHistoryRepo.saveSession(sessionIdForRun, runAgent, runTab.messages.toList(), customAgentId = runCustomAgent?.id)
+                            runTab.isRunning = false
                         }
                     }
                 }
@@ -1282,35 +1311,44 @@ fun TunTunChatScreen(
                     throw ce
                 } catch (t: Throwable) {
                     // Keep whatever the model already streamed instead of dropping it on a broken stream.
-                    val partial = streamingText.trim()
-                    if (partial.isNotBlank() || liveSegments.isNotEmpty()) {
-                        messages.add(
+                    val partial = runTab.streamingText.trim()
+                    if (partial.isNotBlank() || runTab.liveSegments.isNotEmpty()) {
+                        runTab.messages.add(
                             ChatMessage(
                                 isUser = false,
-                                agent = activeAgent,
+                                agent = runAgent,
                                 text = partial,
-                                steps = liveSteps.toList(),
-                                segments = liveSegments.toList(),
+                                steps = runTab.liveSteps.toList(),
+                                segments = runTab.liveSegments.toList(),
                             )
                         )
-                        resolvedHistoryRepo.saveSession(sessionIdForRun, activeAgent, messages.toList(), customAgentId = activeCustomAgent?.id)
+                        resolvedHistoryRepo.saveSession(sessionIdForRun, runAgent, runTab.messages.toList(), customAgentId = runCustomAgent?.id)
                     }
-                    streamingText = ""
-                    retryPrompt = promptToAgent
-                    runError = t.message?.takeIf { it.isNotBlank() }
+                    runTab.streamingText = ""
+                    runTab.displayedStreamText = ""
+                    runTab.retryPrompt = promptToAgent
+                    runTab.runError = t.message?.takeIf { it.isNotBlank() }
                         ?: "The connection dropped before the reply finished. Tap Retry to send it again."
                 }
             } finally {
                 TunTunAgentService.start(context, "OpenCode Workspace active")
-                liveSteps.clear()
-        liveSegments.clear()
-                liveSegments.clear()
-                isRunning = false
-                imageGenProgress = null
-                activeRemoteSessionId = null
-                if (queuedPrompts.isNotEmpty()) {
-                    val next = queuedPrompts.removeAt(0)
-                    dispatchPrompt(next.first, next.second, next.third, bypassLimitedCheck = true, alreadyAddedToChat = false)
+                runTab.liveSteps.clear()
+                runTab.liveSegments.clear()
+                runTab.isRunning = false
+                runTab.imageGenProgress = null
+                runTab.activeRemoteSessionId = null
+                if (runTab.queuedPrompts.isNotEmpty()) {
+                    val next = runTab.queuedPrompts.removeAt(0)
+                    dispatchPrompt(
+                        next.first,
+                        next.second,
+                        next.third,
+                        bypassLimitedCheck = true,
+                        alreadyAddedToChat = false,
+                        targetTab = runTab,
+                        targetAgent = runAgent,
+                        targetCustomAgent = runCustomAgent,
+                    )
                 }
             }
         }
@@ -1459,7 +1497,7 @@ fun TunTunChatScreen(
             }
         }
         var engineCommand: Pair<String, String>? = null
-        if (attachedFiles.isEmpty() && !isRunning && activeAgent == AgentKind.OPENCODE && activeCustomAgent == null) {
+        if (attachedFiles.isEmpty() && !currentTab.isRunning && activeAgent == AgentKind.OPENCODE && activeCustomAgent == null) {
             // Known engine commands such as "/init" run through OpenCode's command endpoint.
             val parsed = parseSlashInput(rawText)
             if (parsed != null && clientSlashActionFor(parsed.first) == null) {
@@ -1538,12 +1576,12 @@ fun TunTunChatScreen(
     }
 
     // Refresh the context meter when a run finishes (or when the remote session changes).
-    LaunchedEffect(chatRemoteSessionId, isRunning) {
-        val sid = chatRemoteSessionId
+    LaunchedEffect(currentTab, currentTab.chatRemoteSessionId, currentTab.isRunning) {
+        val sid = currentTab.chatRemoteSessionId
         if (sid.isNullOrBlank()) {
-            contextUsage = null
-        } else if (!isRunning) {
-            contextUsage = runCatching { orchestrator.sessionUsage(sid) }.getOrNull()
+            currentTab.contextUsage = null
+        } else if (!currentTab.isRunning) {
+            currentTab.contextUsage = runCatching { orchestrator.sessionUsage(sid) }.getOrNull()
         }
     }
 
@@ -1790,11 +1828,11 @@ fun TunTunChatScreen(
                     TunTunTopBar(
                         activeAgent = activeAgent,
                         activeCustomAgent = activeCustomAgent,
-                        selectedModel = selectedModel,
+                        selectedModel = currentTab.selectedModel,
                         reasoningLevel = reasoningLevel,
                         agentMode = agentMode,
                         isOnline = isOnline,
-                        contextUsage = contextUsage,
+                        contextUsage = currentTab.contextUsage,
                         onContextClick = { showContextDialog = true },
                         onToggleAgentMode = {
                             agentMode = if (agentMode == "build") "plan" else "build"
@@ -1911,50 +1949,53 @@ fun TunTunChatScreen(
             },
             bottomBar = {
                 // Questions open as a full-screen dialog so every option is visible at once.
+                val qTab = currentTab
+                val qAgent = activeAgent
+                val qCustomId = activeCustomAgent?.id
                 val onQuestionAnswer: (PendingQuestion, Map<String, Any?>) -> Unit = { q, answers ->
-                    questionSending = true
-                    questionError = null
+                    qTab.questionSending = true
+                    qTab.questionError = null
                     scope.launch {
                         runCatching { orchestrator.answerQuestion(q, answers) }
-                            .onFailure { questionError = it.message ?: "Could not send the answer" }
+                            .onFailure { qTab.questionError = it.message ?: "Could not send the answer" }
                             .onSuccess {
-                                if (pendingQuestion?.formId == q.formId) pendingQuestion = null
+                                if (qTab.pendingQuestion?.formId == q.formId) qTab.pendingQuestion = null
                                 val summary = questionAnswerSummary(q, answers)
                                 if (summary.isNotBlank()) {
-                                    messages.add(ChatMessage(isUser = true, agent = activeAgent, text = summary))
+                                    qTab.messages.add(ChatMessage(isUser = true, agent = qAgent, text = summary))
                                     runCatching {
                                         resolvedHistoryRepo.saveSession(
-                                            currentSessionId,
-                                            activeAgent,
-                                            messages.toList(),
-                                            customAgentId = activeCustomAgent?.id,
+                                            qTab.currentSessionId,
+                                            qAgent,
+                                            qTab.messages.toList(),
+                                            customAgentId = qCustomId,
                                         )
                                     }
                                 }
                             }
-                        questionSending = false
+                        qTab.questionSending = false
                     }
                 }
                 val onQuestionSkip: (PendingQuestion) -> Unit = { q ->
-                    questionSending = true
-                    questionError = null
+                    qTab.questionSending = true
+                    qTab.questionError = null
                     scope.launch {
                         runCatching { orchestrator.cancelQuestion(q) }
-                        if (pendingQuestion?.formId == q.formId) pendingQuestion = null
-                        messages.add(ChatMessage(isUser = true, agent = activeAgent, text = "Skipped the question"))
+                        if (qTab.pendingQuestion?.formId == q.formId) qTab.pendingQuestion = null
+                        qTab.messages.add(ChatMessage(isUser = true, agent = qAgent, text = "Skipped the question"))
                         runCatching {
                             resolvedHistoryRepo.saveSession(
-                                currentSessionId,
-                                activeAgent,
-                                messages.toList(),
-                                customAgentId = activeCustomAgent?.id,
+                                qTab.currentSessionId,
+                                qAgent,
+                                qTab.messages.toList(),
+                                customAgentId = qCustomId,
                             )
                         }
-                        questionSending = false
+                        qTab.questionSending = false
                     }
                 }
-                if (pendingPermission != null) {
-                    val perm = pendingPermission!!
+                if (currentTab.pendingPermission != null) {
+                    val perm = currentTab.pendingPermission!!
                     Surface(
                         shape = TunTunTokens.Radii.Card,
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
@@ -1987,42 +2028,42 @@ fun TunTunChatScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 val sendPermReply: (String) -> Unit = { decision ->
-                                    if (!permissionSending) {
-                                        permissionSending = true
+                                    if (!qTab.permissionSending) {
+                                        qTab.permissionSending = true
                                         scope.launch {
                                             runCatching { orchestrator.replyPermission(perm, decision) }
-                                            if (pendingPermission?.permissionId == perm.permissionId) {
-                                                pendingPermission = null
+                                            if (qTab.pendingPermission?.permissionId == perm.permissionId) {
+                                                qTab.pendingPermission = null
                                             }
-                                            permissionSending = false
+                                            qTab.permissionSending = false
                                         }
                                     }
                                 }
                                 Button(
                                     onClick = { sendPermReply("once") },
-                                    enabled = !permissionSending,
+                                    enabled = !currentTab.permissionSending,
                                 ) { Text("Allow once") }
                                 OutlinedButton(
                                     onClick = { sendPermReply("always") },
-                                    enabled = !permissionSending,
+                                    enabled = !currentTab.permissionSending,
                                 ) { Text("Always") }
                                 TextButton(
                                     onClick = { sendPermReply("reject") },
-                                    enabled = !permissionSending,
+                                    enabled = !currentTab.permissionSending,
                                 ) { Text("Deny", color = MaterialTheme.colorScheme.error) }
                             }
                         }
                     }
                 }
-                if (pendingQuestion != null) {
+                if (currentTab.pendingQuestion != null) {
                     Dialog(
                         onDismissRequest = {},
                         properties = DialogProperties(usePlatformDefaultWidth = false),
                     ) {
                         PendingQuestionSlot(
-                            question = pendingQuestion,
-                            isSending = questionSending,
-                            errorText = questionError,
+                            question = currentTab.pendingQuestion,
+                            isSending = currentTab.questionSending,
+                            errorText = currentTab.questionError,
                             onAnswer = onQuestionAnswer,
                             onSkip = onQuestionSkip,
                             fullScreen = true,
@@ -2052,8 +2093,8 @@ fun TunTunChatScreen(
                                 input = newVal
                             }
                         },
-                        isRunning = isRunning,
-                        isEditing = editingIndex != null,
+                        isRunning = currentTab.isRunning,
+                        isEditing = currentTab.editingIndex != null,
                         isVoiceListening = isVoiceListening,
                         voiceRms = voiceRms,
                         attachedFiles = attachedFiles.toList(),
@@ -2081,10 +2122,10 @@ fun TunTunChatScreen(
                         onRemoveAttachment = { path -> attachedFiles.removeAll { it.localPath == path } },
                         onMicClick = ::launchVoiceInput,
                         onCancelEdit = {
-                            editingIndex = null
+                            currentTab.editingIndex = null
                             input = TextFieldValue("")
                         },
-                        onStop = ::stopCurrentGeneration,
+                        onStop = { stopCurrentGeneration() },
                         onSend = ::sendCurrentMessage,
                     )
             },
@@ -2195,9 +2236,9 @@ fun TunTunChatScreen(
                                     clipboard.setText(AnnotatedString(msg.text))
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 },
-                                onEdit = if (msg.isUser && !isRunning) {
+                                onEdit = if (msg.isUser && !currentTab.isRunning) {
                                     {
-                                        editingIndex = idx
+                                        currentTab.editingIndex = idx
                                         input = TextFieldValue(
                                             text = msg.text,
                                             selection = TextRange(msg.text.length),
@@ -2207,21 +2248,21 @@ fun TunTunChatScreen(
                                 } else {
                                     null
                                 },
-                                onRegenerate = if (!msg.isUser && !isRunning) {
+                                onRegenerate = if (!msg.isUser && !currentTab.isRunning) {
                                     {
                                         val prevUserIdx = (idx - 1 downTo 0).firstOrNull { messages[it].isUser }
                                         if (prevUserIdx != null) {
                                             val promptText = messages[prevUserIdx].text
-                                            editingIndex = prevUserIdx
+                                            currentTab.editingIndex = prevUserIdx
                                             dispatchPrompt(promptText)
                                         }
                                     }
                                 } else {
                                     null
                                 },
-                                onBreakChat = if (!msg.isUser && !isRunning) {
+                                onBreakChat = if (!msg.isUser && !currentTab.isRunning) {
                                     {
-                                        chatRemoteSessionId = null
+                                        currentTab.chatRemoteSessionId = null
                                         messages.add(
                                             ChatMessage(
                                                 isUser = false,
@@ -2229,20 +2270,23 @@ fun TunTunChatScreen(
                                                 text = "---\n*New context started — previous session disconnected.*",
                                             )
                                         )
-                                        val sid = currentSessionId
-                                        scope.launch { resolvedHistoryRepo.saveSession(sid, activeAgent, messages.toList()) }
+                                        val sid = currentTab.currentSessionId
+                                        val snap = messages.toList()
+                                        val agentSnap = activeAgent
+                                        val customIdSnap = activeCustomAgent?.id
+                                        scope.launch { resolvedHistoryRepo.saveSession(sid, agentSnap, snap, customAgentId = customIdSnap) }
                                     }
                                 } else {
                                     null
                                 },
                             )
                         }
-                        if (imageGenProgress != null) {
+                        if (currentTab.imageGenProgress != null) {
                             item(key = "image-gen-card") {
-                                val (pct, statusText) = imageGenProgress!!
+                                val (pct, statusText) = currentTab.imageGenProgress!!
                                 ImageGenerationProgressCard(percent = pct, status = statusText)
                             }
-                        } else if (isRunning && displayedStreamText.isBlank() && liveSteps.isEmpty() && liveSegments.isEmpty()) {
+                        } else if (currentTab.isRunning && currentTab.displayedStreamText.isBlank() && liveSteps.isEmpty() && liveSegments.isEmpty()) {
                             item(key = "typing-pill") {
                                 val lastUserPrompt = messages.lastOrNull { it.isUser }?.text.orEmpty().lowercase()
                                 val ackText = when {
@@ -2313,7 +2357,7 @@ fun TunTunChatScreen(
                                 }
                             }
                         }
-                        if (imageGenProgress == null && liveSegments.isNotEmpty()) {
+                        if (currentTab.imageGenProgress == null && liveSegments.isNotEmpty()) {
                             items(liveSegments.size, key = { idx -> "live-seg-$idx" }) { idx ->
                                 when (val seg = liveSegments[idx]) {
                                     is ChatSegment.Steps -> {
@@ -2333,17 +2377,17 @@ fun TunTunChatScreen(
                         } else {
                             // Commands that ran before the reply stay above it; commands started
                             // after text arrived form a new group below it (OpenCode/AntiGem order).
-                            if (imageGenProgress == null && liveSteps.any { it.phase == 0 }) {
+                            if (currentTab.imageGenProgress == null && liveSteps.any { it.phase == 0 }) {
                                 item(key = "live-steps-before") {
                                     AgentStepsCard(steps = liveSteps.filter { it.phase == 0 }, isLive = true)
                                 }
                             }
-                            if (displayedStreamText.isNotBlank()) {
+                            if (currentTab.displayedStreamText.isNotBlank()) {
                                 item(key = "streaming-bubble") {
                                     MessageBubble(
-                                        msg = ChatMessage(isUser = false, agent = activeAgent, text = displayedStreamText),
+                                        msg = ChatMessage(isUser = false, agent = activeAgent, text = currentTab.displayedStreamText),
                                         onCopy = {
-                                            clipboard.setText(AnnotatedString(streamingText.ifBlank { displayedStreamText }))
+                                            clipboard.setText(AnnotatedString(currentTab.streamingText.ifBlank { currentTab.displayedStreamText }))
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                         },
                                     )
@@ -2402,23 +2446,23 @@ fun TunTunChatScreen(
                                 }
                             }
                         }
-                        runError?.let { err ->
+                        currentTab.runError?.let { err ->
                             item(key = "run-error-card") {
                                 RunErrorCard(
                                     message = err,
-                                    canRetry = retryPrompt != null && !isRunning,
+                                    canRetry = currentTab.retryPrompt != null && !currentTab.isRunning,
                                     onRetry = {
-                                        val p = retryPrompt
-                                        runError = null
-                                        retryPrompt = null
+                                        val p = currentTab.retryPrompt
+                                        currentTab.runError = null
+                                        currentTab.retryPrompt = null
                                         if (p != null) {
                                             val alreadyShown = messages.lastOrNull()?.let { it.isUser && it.text == p } == true
                                             dispatchPrompt(p, bypassLimitedCheck = true, alreadyAddedToChat = alreadyShown)
                                         }
                                     },
                                     onDismiss = {
-                                        runError = null
-                                        retryPrompt = null
+                                        currentTab.runError = null
+                                        currentTab.retryPrompt = null
                                     },
                                 )
                             }
@@ -2466,7 +2510,7 @@ fun TunTunChatScreen(
     }
 
     if (showContextDialog) {
-        val usage = contextUsage
+        val usage = currentTab.contextUsage
         AlertDialog(
             onDismissRequest = { showContextDialog = false },
             title = { Text("Context usage") },
@@ -2483,7 +2527,7 @@ fun TunTunChatScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !isRunning && !chatRemoteSessionId.isNullOrBlank(),
+                    enabled = !currentTab.isRunning && !currentTab.chatRemoteSessionId.isNullOrBlank(),
                     onClick = {
                         showContextDialog = false
                         input = TextFieldValue("/compact")
@@ -2539,7 +2583,7 @@ fun TunTunChatScreen(
             selectedVoiceName = selectedVoiceName,
             speechRate = speechRate,
             voiceAutoSend = voiceAutoSend,
-            modelCount = availableModels.size,
+            modelCount = currentTab.availableModels.size,
             providerCount = availableIntegrations.size,
             onChangeFontScale = { scale ->
                 chatFontScale = scale
@@ -2709,15 +2753,15 @@ fun TunTunChatScreen(
         TunTunControlSheet(
             activeAgent = activeAgent,
             activeCustomAgent = activeCustomAgent,
-            selectedModel = selectedModel,
+            selectedModel = currentTab.selectedModel,
             reasoningLevel = reasoningLevel,
             agentMode = agentMode,
             customAgents = customAgents,
             sessions = menuSessions,
-            currentSessionId = currentSessionId,
+            currentSessionId = currentTab.currentSessionId,
             commands = controlCommands,
             commandsLoading = controlCommandsLoading,
-            hasVariants = selectedModel?.variants?.isNotEmpty() == true,
+            hasVariants = currentTab.selectedModel?.variants?.isNotEmpty() == true,
             onDismiss = { showControlMenu = false },
             onPaletteAction = { actionId -> handlePaletteAction(actionId) },
             onOpenModels = {
@@ -2776,19 +2820,19 @@ fun TunTunChatScreen(
                 }
             }
         }
-        val pickerModels = if (activeCustomAgent != null) customModels else availableModels
+        val pickerModels = if (activeCustomAgent != null) customModels else currentTab.availableModels
         val pickerIntegrations = if (activeCustomAgent == null && !activeAgent.supportsLocalBridgeOAuth()) availableIntegrations else emptyList()
         val pickerAgent = if (activeCustomAgent == null && activeAgent.supportsLocalBridgeOAuth()) activeAgent else null
         val pickerSelected = if (activeCustomAgent != null) {
-            selectedModel?.takeIf { it.providerId == "custom:${activeCustomAgent?.id}" } ?: customModels.firstOrNull()
+            currentTab.selectedModel?.takeIf { it.providerId == "custom:${activeCustomAgent?.id}" } ?: customModels.firstOrNull()
         } else {
-            selectedModel?.takeIf { !it.providerId.startsWith("custom:") }
+            currentTab.selectedModel?.takeIf { !it.providerId.startsWith("custom:") }
         }
         ModelPickerSheet(
             models = pickerModels,
             integrations = pickerIntegrations,
             accountAgent = pickerAgent,
-            isLoading = if (activeCustomAgent == null) modelsLoading else false,
+            isLoading = if (activeCustomAgent == null) currentTab.modelsLoading else false,
             selected = pickerSelected,
             reasoningLevel = reasoningLevel,
             onSelectReasoning = {
@@ -2796,7 +2840,7 @@ fun TunTunChatScreen(
                 uiPrefs.edit().putString("reasoning_level", it).apply()
             },
             onSelect = { model, shouldClose ->
-                selectedModel = model
+                currentTab.selectedModel = model
                 if (model != null && activeCustomAgent == null && !model.providerId.startsWith("custom:")) {
                     val allowed = when {
                         model.variants.isNotEmpty() -> listOf("Auto") + model.variants
@@ -2807,12 +2851,13 @@ fun TunTunChatScreen(
                         reasoningLevel = "Auto"
                         uiPrefs.edit().putString("reasoning_level", "Auto").apply()
                     }
+                    val suffix = if (activeAgent == AgentKind.OPENCODE) "" else "_${activeAgent.id}"
                     uiPrefs.edit()
-                        .putString("sel_model_provider", model.providerId)
-                        .putString("sel_model_id", model.modelId)
-                        .putString("sel_model_name", model.displayName)
-                        .putBoolean("sel_model_free", model.isFree)
-                        .putBoolean("sel_model_reason", model.supportsReasoning)
+                        .putString("sel_model_provider$suffix", model.providerId)
+                        .putString("sel_model_id$suffix", model.modelId)
+                        .putString("sel_model_name$suffix", model.displayName)
+                        .putBoolean("sel_model_free$suffix", model.isFree)
+                        .putBoolean("sel_model_reason$suffix", model.supportsReasoning)
                         .apply()
                 }
                 if (shouldClose) {
@@ -4595,6 +4640,36 @@ internal fun ModuleStateBadge(
     )
 }
 
+private class AgentTabState(
+    initialSessionId: String,
+    initialModel: ModelOption? = null,
+) {
+    var currentSessionId by mutableStateOf(initialSessionId)
+    var chatRemoteSessionId by mutableStateOf<String?>(null)
+    var activeRemoteSessionId by mutableStateOf<String?>(null)
+    val messages = mutableStateListOf<ChatMessage>()
+    val liveSteps = mutableStateListOf<AgentStep>()
+    val liveSegments = mutableStateListOf<ChatSegment>()
+    var isRunning by mutableStateOf(false)
+    var streamingText by mutableStateOf("")
+    var displayedStreamText by mutableStateOf("")
+    var runError by mutableStateOf<String?>(null)
+    var retryPrompt by mutableStateOf<String?>(null)
+    var imageGenProgress by mutableStateOf<Pair<Int, String>?>(null)
+    var activeRunJob: Job? = null
+    val queuedPrompts = mutableStateListOf<Triple<String, String, String?>>()
+    var pendingQuestion by mutableStateOf<PendingQuestion?>(null)
+    var questionSending by mutableStateOf(false)
+    var questionError by mutableStateOf<String?>(null)
+    var pendingPermission by mutableStateOf<PendingPermission?>(null)
+    var permissionSending by mutableStateOf(false)
+    var selectedModel by mutableStateOf<ModelOption?>(initialModel)
+    var availableModels by mutableStateOf<List<ModelOption>>(emptyList())
+    var modelsLoading by mutableStateOf(false)
+    var contextUsage by mutableStateOf<Pair<Int, Int>?>(null)
+    var editingIndex by mutableStateOf<Int?>(null)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TunTunControlSheet(
@@ -5000,6 +5075,36 @@ private fun ControlMenuPill(label: String, selected: Boolean, onClick: () -> Uni
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
         )
     }
+}
+
+private class AgentTabState(
+    initialSessionId: String,
+    initialModel: ModelOption? = null,
+) {
+    var currentSessionId by mutableStateOf(initialSessionId)
+    var chatRemoteSessionId by mutableStateOf<String?>(null)
+    var activeRemoteSessionId by mutableStateOf<String?>(null)
+    val messages = mutableStateListOf<ChatMessage>()
+    val liveSteps = mutableStateListOf<AgentStep>()
+    val liveSegments = mutableStateListOf<ChatSegment>()
+    var isRunning by mutableStateOf(false)
+    var streamingText by mutableStateOf("")
+    var displayedStreamText by mutableStateOf("")
+    var runError by mutableStateOf<String?>(null)
+    var retryPrompt by mutableStateOf<String?>(null)
+    var imageGenProgress by mutableStateOf<Pair<Int, String>?>(null)
+    var activeRunJob: Job? = null
+    val queuedPrompts = mutableStateListOf<Triple<String, String, String?>>()
+    var pendingQuestion by mutableStateOf<PendingQuestion?>(null)
+    var questionSending by mutableStateOf(false)
+    var questionError by mutableStateOf<String?>(null)
+    var pendingPermission by mutableStateOf<PendingPermission?>(null)
+    var permissionSending by mutableStateOf(false)
+    var selectedModel by mutableStateOf<ModelOption?>(initialModel)
+    var availableModels by mutableStateOf<List<ModelOption>>(emptyList())
+    var modelsLoading by mutableStateOf(false)
+    var contextUsage by mutableStateOf<Pair<Int, Int>?>(null)
+    var editingIndex by mutableStateOf<Int?>(null)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
