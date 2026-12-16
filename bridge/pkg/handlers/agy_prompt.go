@@ -119,7 +119,12 @@ func (h *Handler) AgyPromptHandler(w http.ResponseWriter, r *http.Request) {
 	procgroup.HideConsole(cmd)
 	cmd.Stdin = nil
 	if h.Cfg != nil && h.Cfg.HomeDir != "" {
-		env := append(os.Environ(), "HOME="+h.Cfg.HomeDir)
+		env := append(os.Environ(),
+			"HOME="+h.Cfg.HomeDir,
+			"USERPROFILE="+h.Cfg.HomeDir,
+			"AGY_NO_UPDATE_PROMPT=1",
+			"CI=1",
+		)
 		if pAddr := androiddns.LocalDNSProxyAddr(); pAddr != "" {
 			env = append(env,
 				"HTTP_PROXY="+pAddr,

@@ -55,13 +55,40 @@ class BridgeProcessManager(private val context: Context) {
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running.asStateFlow()
 
+    private fun currentBridgeStamp(): String {
+        val bin = File(context.applicationInfo.nativeLibraryDir, "libtuntun_bridge.so")
+        return if (bin.exists()) "${bin.length()}_${bin.lastModified()}" else ""
+    }
+
+    private fun bridgeStampFile(): File = File(homeDir, ".antigem_bridge/bin_stamp.txt")
+
     fun ensureStarted() {
-        if (process?.isAlive == true && _running.value) return
+        val stamp = currentBridgeStamp()
+        val runningStamp = runCatching { bridgeStampFile().takeIf { it.exists() }?.readText()?.trim() }.getOrNull().orEmpty()
+        val binaryUpdated = stamp.isNotEmpty() && stamp != runningStamp
+        if (!binaryUpdated && process?.isAlive == true && _running.value) return
         scope.launch {
             startMutex.withLock {
-                if (pingBridge() && csrfToken().isNotBlank()) {
+                if (!binaryUpdated && pingBridge() && csrfToken().isNotBlank()) {
                     _running.value = true
                     return@withLock
+                }
+                if (binaryUpdated && pingBridge()) {
+                    runCatching {
+                        val conn = (URL("$BASE_URL/api/shutdown").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 2000
+                            readTimeout = 2000
+                            doOutput = true
+                            applyAuth(this)
+                        }
+                        conn.outputStream.use { it.write("{}".toByteArray()) }
+                        conn.responseCode
+                    }
+                    runCatching { process?.destroy() }
+                    process = null
+                    _running.value = false
+                    delay(450)
                 }
                 unpackGlibcIfNeeded()
                 startBridgeProcess()
@@ -228,6 +255,12 @@ class BridgeProcessManager(private val context: Context) {
         if (process?.isAlive == true) return
         val bin = File(context.applicationInfo.nativeLibraryDir, "libtuntun_bridge.so")
         if (!bin.exists()) return
+        runCatching {
+            bridgeStampFile().apply {
+                parentFile?.mkdirs()
+                writeText("${bin.length()}_${bin.lastModified()}")
+            }
+        }
 
         val pb = ProcessBuilder(
             bin.absolutePath,

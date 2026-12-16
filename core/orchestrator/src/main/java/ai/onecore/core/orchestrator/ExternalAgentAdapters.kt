@@ -106,6 +106,7 @@ class CodexAdapter(private val bridge: BridgeProcessManager? = null) : AgentAdap
                     ?: tRes.optJSONObject("result")?.optString("threadId")
                     ?: error("No Codex threadId returned")
             }
+            emit(OrchestratorEvent.SessionStarted(threadId))
 
             val turnParams = JSONObject()
                 .put("threadId", threadId)
@@ -152,7 +153,11 @@ class CodexAdapter(private val bridge: BridgeProcessManager? = null) : AgentAdap
                             }
                         }
                         if (msgTexts.isNotEmpty()) {
-                            finalReply = msgTexts.joinToString("\n\n").trim()
+                            val merged = msgTexts.joinToString("\n\n").trim()
+                            if (merged != finalReply) {
+                                finalReply = merged
+                                emit(OrchestratorEvent.ContentDelta(finalReply))
+                            }
                         }
                         if (lastStatus != "inProgress") {
                             if (lastStatus == "failed") {
