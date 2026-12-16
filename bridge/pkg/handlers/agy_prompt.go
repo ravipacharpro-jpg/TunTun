@@ -274,7 +274,11 @@ func (h *Handler) runPromptViaHub(ctx context.Context, req agyPromptRequest) (st
 		return "", cid, err
 	}
 
-	deadline := time.Now().Add(8 * time.Minute)
+	startTime := time.Now()
+	deadline := startTime.Add(3 * time.Minute)
+	sawRunning := false
+	consecErrors := 0
+	var lastErr error
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			return "", cid, ctx.Err()
@@ -282,34 +286,62 @@ func (h *Handler) runPromptViaHub(ctx context.Context, req agyPromptRequest) (st
 		time.Sleep(500 * time.Millisecond)
 		trajRes, err := callHub("GetCascadeTrajectory", map[string]interface{}{"cascadeId": cid})
 		if err != nil {
+			lastErr = err
+			consecErrors++
+			if consecErrors >= 10 {
+				return "", cid, lastErr
+			}
 			continue
 		}
+		consecErrors = 0
 		traj, _ := trajRes["trajectory"].(map[string]interface{})
-		if traj == nil {
-			continue
+		status, _ := trajRes["status"].(string)
+		if status == "" && traj != nil {
+			status, _ = traj["status"].(string)
 		}
-		status, _ := traj["status"].(string)
 		if status == "CASCADE_RUN_STATUS_RUNNING" || status == "CASCADE_RUN_STATUS_WAITING_FOR_USER" {
+			sawRunning = true
 			continue
 		}
-		steps, _ := traj["steps"].([]interface{})
+		var steps []interface{}
+		if traj != nil {
+			steps, _ = traj["steps"].([]interface{})
+		}
+		if len(steps) == 0 {
+			if stepsRes, sErr := callHub("GetCascadeTrajectorySteps", map[string]interface{}{"cascadeId": cid, "stepOffset": 0}); sErr == nil {
+				steps, _ = stepsRes["steps"].([]interface{})
+			}
+		}
 		for i := len(steps) - 1; i >= 0; i-- {
 			st, _ := steps[i].(map[string]interface{})
 			if st == nil {
 				continue
 			}
 			if pr, _ := st["plannerResponse"].(map[string]interface{}); pr != nil {
-				if txt, _ := pr["modifiedResponse"].(string); strings.TrimSpace(txt) != "" {
-					return txt, cid, nil
+				for _, k := range []string{"modifiedResponse", "response", "text"} {
+					if txt, _ := pr[k].(string); strings.TrimSpace(txt) != "" {
+						return txt, cid, nil
+					}
 				}
-				if txt, _ := pr["response"].(string); strings.TrimSpace(txt) != "" {
-					return txt, cid, nil
+			}
+			if errObj, _ := st["error"].(map[string]interface{}); errObj != nil {
+				if msg, _ := errObj["message"].(string); strings.TrimSpace(msg) != "" {
+					return "", cid, fmt.Errorf("%s", msg)
 				}
 			}
 		}
 		if status != "" && status != "CASCADE_RUN_STATUS_IDLE" {
 			return "", cid, fmt.Errorf("cascade ended with status %s", status)
 		}
+		if sawRunning && status == "CASCADE_RUN_STATUS_IDLE" {
+			return "", cid, fmt.Errorf("cascade finished (%s) with no plannerResponse (%d steps)", status, len(steps))
+		}
+		if time.Since(startTime) > 20*time.Second && status == "CASCADE_RUN_STATUS_IDLE" && len(steps) > 0 {
+			return "", cid, fmt.Errorf("cascade idle after %d steps with no plannerResponse", len(steps))
+		}
+	}
+	if lastErr != nil {
+		return "", cid, lastErr
 	}
 	return "", cid, fmt.Errorf("timed out waiting for AGY Hub response")
 }
