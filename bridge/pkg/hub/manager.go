@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gemini-server/pkg/androiddns"
 	"gemini-server/pkg/config"
 	"gemini-server/pkg/procgroup"
 	"gemini-server/pkg/security"
@@ -718,7 +719,7 @@ func (m *HubManager) Start() error {
 		pathEnv = "PATH=" + strings.Join([]string{geminiBin, localBin, os.Getenv("PATH")}, string(os.PathListSeparator))
 	}
 
-	cmd.Env = append(os.Environ(),
+	env := append(os.Environ(),
 		"HOME="+home,
 		"USERPROFILE="+home,
 		pathEnv,
@@ -729,6 +730,16 @@ func (m *HubManager) Start() error {
 		"AGY_NO_UPDATE_PROMPT=1",
 		"DEBIAN_FRONTEND=noninteractive",
 	)
+	if pAddr := androiddns.LocalDNSProxyAddr(); pAddr != "" {
+		env = append(env,
+			"HTTP_PROXY="+pAddr,
+			"HTTPS_PROXY="+pAddr,
+			"http_proxy="+pAddr,
+			"https_proxy="+pAddr,
+			"NO_PROXY=127.0.0.1,localhost",
+		)
+	}
+	cmd.Env = env
 
 	stdoutPipe, errOut := cmd.StdoutPipe()
 	stderrPipe, errErr := cmd.StderrPipe()

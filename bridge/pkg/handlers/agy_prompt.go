@@ -115,18 +115,18 @@ func (h *Handler) AgyPromptHandler(w http.ResponseWriter, r *http.Request) {
 
 	if h.HubManager != nil && h.HubManager.IsRunning() {
 		reply, hubCID, err := h.runPromptViaHub(r.Context(), req)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]interface{}{
-				"success": false,
-				"error":   "AGY Hub: " + err.Error(),
-			})
-			return
-		}
-		if strings.TrimSpace(reply) != "" {
+		if err == nil && strings.TrimSpace(reply) != "" {
 			writeJSON(w, http.StatusOK, map[string]interface{}{
 				"success":      true,
 				"output":       strings.TrimSpace(reply),
 				"conversation": hubCID,
+			})
+			return
+		}
+		if err != nil && !strings.Contains(err.Error(), "cascade idle") && !strings.Contains(err.Error(), "timed out waiting for AGY Hub") {
+			writeJSON(w, http.StatusBadGateway, map[string]interface{}{
+				"success": false,
+				"error":   "AGY Hub: " + err.Error(),
 			})
 			return
 		}

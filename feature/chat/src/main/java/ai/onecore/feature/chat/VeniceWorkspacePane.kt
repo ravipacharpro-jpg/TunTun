@@ -53,12 +53,14 @@ private val VENICE_BLOCKED_DOMAINS = listOf(
 
 private val VENICE_HEADLESS_JS = """
 (function() {
-  if (window.__tuntunVeniceHooked) return;
+  try {
+  if (window.__tuntunVeniceHooked) return 'already_hooked';
   window.__tuntunVeniceHooked = true;
   window.__tuntunWaitingReply = false;
   window.__tuntunLastDelta = '';
   window.__tuntunPromptAnchor = '';
   window.__tuntunFullPrompt = '';
+  window.__tuntunBaselineText = '';
   window.__tuntunPrevAssistantCount = 0;
 
   var NOISE_TEXTS = [
@@ -186,6 +188,21 @@ private val VENICE_HEADLESS_JS = """
       var md0 = cleanReplyText(nodeToMarkdown(last0));
       if (!isPlaceholderOrPrompt(md0)) return md0;
     }
+    var root = document.querySelector('main') || document.body;
+    if (root) {
+      var full = cleanReplyText(nodeToMarkdown(root));
+      if (window.__tuntunPromptAnchor) {
+        var idx = full.lastIndexOf(window.__tuntunPromptAnchor);
+        if (idx !== -1) {
+          var after = full.slice(idx + window.__tuntunPromptAnchor.length).trim();
+          if (!isPlaceholderOrPrompt(after)) return after;
+        }
+      }
+      if (full.length > window.__tuntunBaselineText.length + 2) {
+        var diff = full.slice(window.__tuntunBaselineText.length).trim();
+        if (!isPlaceholderOrPrompt(diff)) return diff;
+      }
+    }
     return '';
   }
 
@@ -239,7 +256,13 @@ private val VENICE_HEADLESS_JS = """
       }
     }
   });
-  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  var obsTarget = document.body || document.documentElement;
+  if (obsTarget) {
+    observer.observe(obsTarget, { childList: true, subtree: true, characterData: true });
+  }
+  setInterval(function() {
+    if (window.__tuntunWaitingReply) checkReply();
+  }, 700);
 
   window.__tuntunSendToVenice = function(text) {
     hidePopupsAndAds();
@@ -256,6 +279,8 @@ private val VENICE_HEADLESS_JS = """
     var anchorLine = lines.length > 0 ? lines[lines.length - 1].trim() : trimmed;
     window.__tuntunPromptAnchor = anchorLine.slice(-48);
     window.__tuntunFullPrompt = trimmed;
+    var root = document.querySelector('main') || document.body;
+    window.__tuntunBaselineText = root ? cleanReplyText(nodeToMarkdown(root)) : '';
     window.__tuntunPrevAssistantCount = Array.from(document.querySelectorAll(
       '[data-role="assistant"], [data-message-author-role="assistant"], [data-testid*="assistant"], .assistant-message, .message.assistant'
     )).filter(function(n) { return !isNoiseElement(n); }).length;
@@ -306,6 +331,13 @@ private val VENICE_HEADLESS_JS = """
   window.__tuntunLastHasBox = initHasBox;
   if (window.TunTunVenice) {
     window.TunTunVenice.onReady(initHasBox, location.href);
+  }
+  return 'ok';
+  } catch (err) {
+    if (window.TunTunVenice) {
+      window.TunTunVenice.onError('Venice JS init error: ' + (err && err.message ? err.message : String(err)));
+    }
+    return 'err:' + String(err);
   }
 })();
 """.trimIndent()
@@ -471,7 +503,9 @@ internal fun VeniceHeadlessHost(
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             Log.d(TAG_VENICE, "onPageFinished url=$url")
-                            view?.evaluateJavascript(VENICE_HEADLESS_JS, null)
+                            view?.evaluateJavascript(VENICE_HEADLESS_JS) { res ->
+                                Log.d(TAG_VENICE, "eval=$res")
+                            }
                         }
                     }
                     loadUrl(VENICE_AGENT_URL)
