@@ -706,6 +706,8 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
         var lastStreamed = ""
         var lastSegments: List<ChatSegment> = emptyList()
         val emittedSteps = HashMap<String, String>()
+        val frozenPartCounts = HashMap<String, Int>()
+        val latestPartCounts = HashMap<String, Int>()
         var stablePolls = 0
         var silentPolls = 0
         var formPollTick = 0
@@ -1049,6 +1051,14 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                     } else {
                         silentPolls++
                     }
+                    if (steerCheckpoints[sessionId]?.getAndSet(false) == true) {
+                        frozenPartCounts.clear()
+                        frozenPartCounts.putAll(latestPartCounts)
+                        sseText.set(null)
+                        lastStreamed = ""
+                        lastSegments = emptyList()
+                        emittedSteps.clear()
+                    }
                     val turnTextBlocks = mutableListOf<Triple<Long, Int, String>>()
                     var textBlockSeq = 0
                     var latestAssistantCreated = -1L
@@ -1109,9 +1119,12 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                             .takeIf { it > 0L }
                             ?: (msg.optJSONObject("info")?.optJSONObject("time")?.optLong("completed", 0L) ?: 0L)
                         val parts = msg.optJSONArray("content") ?: msg.optJSONArray("parts") ?: continue
+                        latestPartCounts[msgId] = parts.length()
+                        val skipParts = frozenPartCounts[msgId] ?: 0
+                        if (skipParts >= parts.length()) continue
                         val textBuf = StringBuilder()
                         var hasTextInMsg = false
-                        for (j in 0 until parts.length()) {
+                        for (j in skipParts until parts.length()) {
                             val p = parts.optJSONObject(j) ?: continue
                             val pType = p.optString("type").lowercase()
                             if (!pType.contains("tool") && !p.has("tool") && !p.has("toolName") && pType != "reasoning") {
@@ -1119,7 +1132,7 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                                 if (t.isNotBlank()) hasTextInMsg = true
                             }
                         }
-                        for (j in 0 until parts.length()) {
+                        for (j in skipParts until parts.length()) {
                             val p = parts.optJSONObject(j) ?: continue
                             val pType = p.optString("type").lowercase()
                             if (pType.contains("tool") || p.has("tool") || p.has("toolName")) {
@@ -1313,6 +1326,8 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
         }
     }
 }
+
+private val steerCheckpoints = java.util.concurrent.ConcurrentHashMap<String, AtomicBoolean>()
 
 class TunTunOrchestrator(
     private val bridge: BridgeProcessManager? = null,
@@ -1538,6 +1553,7 @@ class TunTunOrchestrator(
                 val detail = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull()
                 error("OpenCode rejected the message (HTTP $code)${if (!detail.isNullOrBlank()) ": ${detail.take(240)}" else ""}")
             }
+            steerCheckpoints.computeIfAbsent(sessionId) { AtomicBoolean(false) }.set(true)
         }
     }
 

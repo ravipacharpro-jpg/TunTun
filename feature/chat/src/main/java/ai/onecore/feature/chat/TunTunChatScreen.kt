@@ -958,7 +958,7 @@ fun TunTunChatScreen(
         }
     }
 
-    LaunchedEffect(messages.size, displayedStreamText.length / 8, liveSteps.size, isRunning) {
+    LaunchedEffect(messages.size, displayedStreamText.length / 8, liveSteps.size, liveSegments.size, liveSegments.lastOrNull(), isRunning) {
         if (!isRunning || listState.isScrollInProgress) return@LaunchedEffect
         val total = listState.layoutInfo.totalItemsCount
         // Follow the stream only while the user is still genuinely at the bottom.
@@ -1086,14 +1086,22 @@ fun TunTunChatScreen(
         if (isRunning && !alreadyAddedToChat) {
             // Freeze the in-flight answer before the new user bubble so the order stays
             // reply -> user -> next reply (never user -> old reply continuing underneath).
-            if (streamingText.isNotBlank() || liveSegments.isNotEmpty()) {
+            if (streamingText.isNotBlank() || liveSegments.isNotEmpty() || liveSteps.isNotEmpty()) {
+                val frozenSegments = if (liveSegments.isNotEmpty()) {
+                    liveSegments.toList()
+                } else {
+                    buildList {
+                        if (liveSteps.isNotEmpty()) add(ChatSegment.Steps(liveSteps.toList()))
+                        if (streamingText.isNotBlank()) add(ChatSegment.Text(streamingText.trim()))
+                    }
+                }
                 messages.add(
                     ChatMessage(
                         isUser = false,
                         agent = activeAgent,
                         text = streamingText.trim(),
                         steps = liveSteps.toList(),
-                        segments = liveSegments.toList(),
+                        segments = frozenSegments,
                     )
                 )
                 streamingText = ""
@@ -1104,11 +1112,12 @@ fun TunTunChatScreen(
             // session (delivered before the next model call) instead of waiting in a local queue.
             val steerSession = activeRemoteSessionId ?: chatRemoteSessionId
             if (activeAgent == AgentKind.OPENCODE && activeCustomAgent == null && !steerSession.isNullOrBlank()) {
+                val steeredMsg = ChatMessage(isUser = true, agent = activeAgent, text = displayPrompt, imagePath = userImagePath)
+                messages.add(steeredMsg)
                 scope.launch {
                     val sent = orchestrator.steer(steerSession, promptToAgent)
-                    if (sent.isSuccess) {
-                        messages.add(ChatMessage(isUser = true, agent = activeAgent, text = displayPrompt, imagePath = userImagePath))
-                    } else {
+                    if (sent.isFailure) {
+                        messages.removeAll { it.id == steeredMsg.id }
                         // Keep the message instead of losing it when the live run cannot take it.
                         queuedPrompts.add(Triple(promptToAgent, displayPrompt, userImagePath))
                     }
