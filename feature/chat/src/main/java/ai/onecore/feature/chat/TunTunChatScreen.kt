@@ -485,6 +485,7 @@ fun TunTunChatScreen(
     var veniceMounted by remember { mutableStateOf(false) }
     var veniceAlwaysOn by remember { mutableStateOf(uiPrefs.getBoolean(PREF_VENICE_ALWAYS_ON, false)) }
     var venicePendingCmd by remember { mutableStateOf<String?>(null) }
+    var agyVoiceCallActive by remember { mutableStateOf(false) }
 
     fun tabKeyFor(kind: AgentKind, custom: CustomAgentProfile?): String =
         custom?.id?.let { "custom:$it" } ?: kind.id
@@ -743,7 +744,7 @@ fun TunTunChatScreen(
                 if (!spoken.isNullOrBlank()) {
                     val merged = if (voiceBaseText.isBlank()) spoken else "${voiceBaseText.trimEnd()} $spoken"
                     input = TextFieldValue(text = merged, selection = TextRange(merged.length))
-                    if (voiceAutoSend) {
+                    if (voiceAutoSend || (agyVoiceCallActive && activeAgent == AgentKind.ANTIGRAVITY && activeCustomAgent == null)) {
                         pendingVoiceSend = true
                     }
                 }
@@ -841,6 +842,69 @@ fun TunTunChatScreen(
             }
         }
         engine
+    }
+
+    fun toggleAgyVoiceCall() {
+        if (agyVoiceCallActive) {
+            agyVoiceCallActive = false
+            runCatching { speechRecognizer?.stopListening() }
+            isVoiceListening = false
+            voiceRms = 0f
+            runCatching { tts.stop() }
+            speakingMessageId = null
+        } else {
+            agyVoiceCallActive = true
+            if (!isVoiceListening && !currentTab.isRunning) {
+                launchVoiceInput()
+            }
+        }
+    }
+
+    // Auto-speak Antigravity replies and re-arm mic during an active Antigravity Voice Call.
+    var prevAgyRunning by remember { mutableStateOf(false) }
+    val agyTab = getOrCreateTab(AgentKind.ANTIGRAVITY, null)
+    LaunchedEffect(agyVoiceCallActive, agyTab.isRunning, agyTab.messages.size) {
+        if (!agyVoiceCallActive || activeAgent != AgentKind.ANTIGRAVITY || activeCustomAgent != null) {
+            prevAgyRunning = agyTab.isRunning
+            return@LaunchedEffect
+        }
+        val justFinished = prevAgyRunning && !agyTab.isRunning
+        prevAgyRunning = agyTab.isRunning
+        if (justFinished) {
+            val lastReply = agyTab.messages.lastOrNull { !it.isUser }
+            if (lastReply != null && lastReply.text.isNotBlank()) {
+                toggleSpeak(lastReply.id, lastReply.text)
+            } else if (!isVoiceListening) {
+                delay(350L)
+                if (agyVoiceCallActive && !agyTab.isRunning) launchVoiceInput()
+            }
+        }
+    }
+
+    LaunchedEffect(agyVoiceCallActive, speakingMessageId, agyTab.isRunning, activeAgent) {
+        if (agyVoiceCallActive &&
+            activeAgent == AgentKind.ANTIGRAVITY &&
+            activeCustomAgent == null &&
+            speakingMessageId == null &&
+            !agyTab.isRunning &&
+            !isVoiceListening &&
+            !prevAgyRunning
+        ) {
+            delay(450L)
+            if (agyVoiceCallActive && speakingMessageId == null && !agyTab.isRunning && !isVoiceListening) {
+                launchVoiceInput()
+            }
+        }
+    }
+
+    LaunchedEffect(activeAgent, activeCustomAgent) {
+        if (agyVoiceCallActive && (activeAgent != AgentKind.ANTIGRAVITY || activeCustomAgent != null)) {
+            agyVoiceCallActive = false
+            runCatching { speechRecognizer?.stopListening() }
+            isVoiceListening = false
+            runCatching { tts.stop() }
+            speakingMessageId = null
+        }
     }
 
     DisposableEffect(tts) {
@@ -1934,6 +1998,8 @@ fun TunTunChatScreen(
                         agentMode = agentMode,
                         isOnline = isOnline,
                         contextUsage = currentTab.contextUsage,
+                        agyVoiceCallActive = agyVoiceCallActive,
+                        onToggleAgyVoiceCall = ::toggleAgyVoiceCall,
                         onContextClick = { showContextDialog = true },
                         onToggleAgentMode = {
                             agentMode = if (agentMode == "build") "plan" else "build"
@@ -2172,6 +2238,54 @@ fun TunTunChatScreen(
                     }
                 }
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    if (agyVoiceCallActive && activeAgent == AgentKind.ANTIGRAVITY && activeCustomAgent == null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                            shape = TunTunTokens.Radii.Card,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Antigravity Voice Call",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Text(
+                                            text = when {
+                                                currentTab.isRunning -> "Thinking..."
+                                                speakingMessageId != null -> "Speaking reply..."
+                                                isVoiceListening -> "Listening..."
+                                                else -> "Ready · tap Mic or speak"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                TextButton(onClick = ::toggleAgyVoiceCall) {
+                                    Text("End", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
                     if (activeAgent == AgentKind.VENICE && activeCustomAgent == null) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -3188,6 +3302,8 @@ private fun TunTunTopBar(
     agentMode: String,
     isOnline: Boolean,
     contextUsage: Pair<Int, Int>? = null,
+    agyVoiceCallActive: Boolean = false,
+    onToggleAgyVoiceCall: () -> Unit = {},
     onContextClick: () -> Unit = {},
     onToggleAgentMode: () -> Unit,
     onOpenMenu: () -> Unit,
@@ -3318,6 +3434,32 @@ private fun TunTunTopBar(
                                 contentDescription = "Agent Login",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                } else if (activeAgent == AgentKind.ANTIGRAVITY) {
+                    Surface(
+                        onClick = onToggleAgyVoiceCall,
+                        shape = TunTunTokens.Radii.Pill,
+                        color = if (agyVoiceCallActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, if (agyVoiceCallActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = "Antigravity Voice Call",
+                                tint = if (agyVoiceCallActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = if (agyVoiceCallActive) "Live" else "Voice",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (agyVoiceCallActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
