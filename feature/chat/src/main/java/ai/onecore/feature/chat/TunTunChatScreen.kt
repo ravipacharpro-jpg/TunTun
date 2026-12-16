@@ -485,7 +485,13 @@ fun TunTunChatScreen(
     var veniceMounted by remember { mutableStateOf(false) }
     var veniceAlwaysOn by remember { mutableStateOf(uiPrefs.getBoolean(PREF_VENICE_ALWAYS_ON, false)) }
     var venicePendingCmd by remember { mutableStateOf<String?>(null) }
-    var agyVoiceCallActive by remember { mutableStateOf(false) }
+    var voiceCallActive by remember { mutableStateOf(false) }
+    var talkerThinking by remember { mutableStateOf(false) }
+    var talkerSpeaking by remember { mutableStateOf(false) }
+    var talkerLastLine by remember { mutableStateOf("") }
+    val talkerHistory = remember { mutableStateListOf<TalkerTurn>() }
+    var neuralPlayer by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+    val rootView = androidx.compose.ui.platform.LocalView.current
 
     fun tabKeyFor(kind: AgentKind, custom: CustomAgentProfile?): String =
         custom?.id?.let { "custom:$it" } ?: kind.id
@@ -713,6 +719,30 @@ fun TunTunChatScreen(
         ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris -> importSelectedUris(uris) }
 
+    val cameraPreviewLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap != null) {
+            scope.launch(Dispatchers.IO) {
+                val saved = saveCameraBitmapToUploadFile(bitmap, bridge)
+                if (saved != null) {
+                    withContext(Dispatchers.Main) {
+                        attachedFiles.add(
+                            AttachedUpload(
+                                name = saved.name,
+                                localPath = saved.absolutePath,
+                                mimeType = "image/jpeg",
+                            )
+                        )
+                        talkerLastLine = "Camera photo shared (${saved.name})"
+                    }
+                }
+            }
+        }
+    }
+
+    var onVoiceCallSpeechResult by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    var onSwitchAgentForTalker by remember { mutableStateOf<((AgentKind, CustomAgentProfile?) -> Unit)?>(null) }
     var isVoiceListening by remember { mutableStateOf(false) }
     var voiceRms by remember { mutableFloatStateOf(0f) }
     var voiceBaseText by remember { mutableStateOf("") }
@@ -741,15 +771,19 @@ fun TunTunChatScreen(
             }
             override fun onResults(results: Bundle?) {
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-                if (!spoken.isNullOrBlank()) {
-                    val merged = if (voiceBaseText.isBlank()) spoken else "${voiceBaseText.trimEnd()} $spoken"
-                    input = TextFieldValue(text = merged, selection = TextRange(merged.length))
-                    if (voiceAutoSend || (agyVoiceCallActive && activeAgent == AgentKind.ANTIGRAVITY && activeCustomAgent == null)) {
-                        pendingVoiceSend = true
-                    }
-                }
                 isVoiceListening = false
                 voiceRms = 0f
+                if (!spoken.isNullOrBlank()) {
+                    if (voiceCallActive) {
+                        onVoiceCallSpeechResult?.invoke(spoken)
+                    } else {
+                        val merged = if (voiceBaseText.isBlank()) spoken else "${voiceBaseText.trimEnd()} $spoken"
+                        input = TextFieldValue(text = merged, selection = TextRange(merged.length))
+                        if (voiceAutoSend) {
+                            pendingVoiceSend = true
+                        }
+                    }
+                }
             }
             override fun onPartialResults(partialResults: Bundle?) {
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
@@ -819,14 +853,16 @@ fun TunTunChatScreen(
                 engine?.language = java.util.Locale("en", "IN")
                 val all = runCatching { engine?.voices?.toList().orEmpty() }.getOrDefault(emptyList())
                 enInVoices = all
-                    .filter { it.locale.language == "en" && it.locale.country == "IN" && !it.isNetworkConnectionRequired }
+                    .filter { it.locale.language == "en" && it.locale.country == "IN" && it.isNetworkConnectionRequired }
+                    .ifEmpty { all.filter { it.locale.language == "en" && it.locale.country == "IN" && it.quality >= 400 } }
                     .ifEmpty { all.filter { it.locale.language == "en" && it.locale.country == "IN" } }
-                    .sortedBy { it.name }
+                    .sortedByDescending { it.quality }
                     .map { it.name }
                 hiInVoices = all
-                    .filter { it.locale.language == "hi" && it.locale.country == "IN" && !it.isNetworkConnectionRequired }
+                    .filter { it.locale.language == "hi" && it.locale.country == "IN" && it.isNetworkConnectionRequired }
+                    .ifEmpty { all.filter { it.locale.language == "hi" && it.locale.country == "IN" && it.quality >= 400 } }
                     .ifEmpty { all.filter { it.locale.language == "hi" && it.locale.country == "IN" } }
-                    .sortedBy { it.name }
+                    .sortedByDescending { it.quality }
                     .map { it.name }
                 engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
@@ -844,24 +880,130 @@ fun TunTunChatScreen(
         engine
     }
 
-    fun toggleAgyVoiceCall() {
-        if (agyVoiceCallActive) {
-            agyVoiceCallActive = false
+    fun speakTalkerReply(rawText: String) {
+        val clean = rawText
+            .replace(Regex("```[\\s\\S]*?```"), " code snippet ")
+            .replace("`", "")
+            .replace("**", "")
+            .replace("#", "")
+            .trim()
+        if (clean.isBlank()) return
+        talkerLastLine = clean
+        talkerSpeaking = true
+        scope.launch {
+            val neuralFile = withContext(Dispatchers.IO) {
+                synthesizeNeuralSpeechFile(context, vault, clean)
+            }
+            if (neuralFile != null && voiceCallActive) {
+                runCatching { tts.stop() }
+                speakingMessageId = null
+                runCatching { neuralPlayer?.stop(); neuralPlayer?.release() }
+                neuralPlayer = playNeuralAudioFile(neuralFile) {
+                    scope.launch(Dispatchers.Main) {
+                        runCatching { neuralPlayer?.release() }
+                        neuralPlayer = null
+                        talkerSpeaking = false
+                        if (voiceCallActive && !isVoiceListening && !talkerThinking) {
+                            delay(260L)
+                            if (voiceCallActive && !isVoiceListening && !talkerThinking) {
+                                launchVoiceInput()
+                            }
+                        }
+                    }
+                }
+            } else if (voiceCallActive) {
+                // Fallback to Android neural TTS; LaunchedEffect below handles completion & mic re-arm.
+                val uttId = "talker-${System.currentTimeMillis()}"
+                toggleSpeak(uttId, clean)
+            } else {
+                talkerSpeaking = false
+            }
+        }
+    }
+
+    fun handleTalkerSpoken(spoken: String) {
+        if (!voiceCallActive || spoken.isBlank()) return
+        talkerHistory.add(TalkerTurn(role = "user", text = spoken))
+        while (talkerHistory.size > 16) talkerHistory.removeAt(0)
+        talkerThinking = true
+        talkerLastLine = "Thinking..."
+        scope.launch {
+            val attachedPaths = attachedFiles.map { it.localPath }
+            val decision = withContext(Dispatchers.IO) {
+                queryTalkerAssistant(
+                    context = context,
+                    bridge = bridge,
+                    vault = vault,
+                    activeAgent = activeAgent,
+                    history = talkerHistory.toList(),
+                    userSpeech = spoken,
+                    attachedPaths = attachedPaths,
+                )
+            }
+            talkerThinking = false
+            if (!voiceCallActive) return@launch
+            if (decision.spokenReply.isNotBlank()) {
+                talkerHistory.add(TalkerTurn(role = "assistant", text = decision.spokenReply))
+                while (talkerHistory.size > 16) talkerHistory.removeAt(0)
+                speakTalkerReply(decision.spokenReply)
+            } else if (!isVoiceListening) {
+                delay(300L)
+                if (voiceCallActive) launchVoiceInput()
+            }
+            if (!decision.sendTask.isNullOrBlank()) {
+                val targetAgent = decision.switchAgent ?: activeAgent
+                if (targetAgent != activeAgent || activeCustomAgent != null) {
+                    onSwitchAgentForTalker?.invoke(targetAgent, null)
+                }
+                input = TextFieldValue(decision.sendTask, TextRange(decision.sendTask.length))
+                pendingVoiceSend = true
+            }
+        }
+    }
+
+    onVoiceCallSpeechResult = { spoken -> handleTalkerSpoken(spoken) }
+
+    fun toggleVoiceCall() {
+        if (voiceCallActive) {
+            voiceCallActive = false
+            talkerThinking = false
+            talkerSpeaking = false
             runCatching { speechRecognizer?.stopListening() }
             isVoiceListening = false
             voiceRms = 0f
+            runCatching { neuralPlayer?.stop(); neuralPlayer?.release() }
+            neuralPlayer = null
             runCatching { tts.stop() }
             speakingMessageId = null
         } else {
-            agyVoiceCallActive = true
-            if (!isVoiceListening && !currentTab.isRunning) {
-                launchVoiceInput()
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            voiceCallActive = true
+            talkerLastLine = "Listening... bolke discuss karein"
+            if (granted) {
+                if (!isVoiceListening) startInlineListening()
+            } else {
+                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    // Re-arm mic when fallback Android TTS finishes speaking during Live Talker Voice Call.
+    LaunchedEffect(voiceCallActive, talkerSpeaking, speakingMessageId, talkerThinking, isVoiceListening) {
+        if (voiceCallActive && talkerSpeaking && speakingMessageId == null && neuralPlayer == null) {
+            talkerSpeaking = false
+            if (!talkerThinking && !isVoiceListening) {
+                delay(280L)
+                if (voiceCallActive && !talkerThinking && !isVoiceListening) {
+                    launchVoiceInput()
+                }
             }
         }
     }
 
     DisposableEffect(tts) {
         onDispose {
+            runCatching { neuralPlayer?.stop(); neuralPlayer?.release() }
+            neuralPlayer = null
             runCatching { tts.stop(); tts.shutdown() }
         }
     }
@@ -904,52 +1046,7 @@ fun TunTunChatScreen(
         tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, messageId)
     }
 
-    // Auto-speak Antigravity replies and re-arm mic during an active Antigravity Voice Call.
-    var prevAgyRunning by remember { mutableStateOf(false) }
-    val agyTab = getOrCreateTab(AgentKind.ANTIGRAVITY, null)
-    LaunchedEffect(agyVoiceCallActive, agyTab.isRunning, agyTab.messages.size) {
-        if (!agyVoiceCallActive || activeAgent != AgentKind.ANTIGRAVITY || activeCustomAgent != null) {
-            prevAgyRunning = agyTab.isRunning
-            return@LaunchedEffect
-        }
-        val justFinished = prevAgyRunning && !agyTab.isRunning
-        prevAgyRunning = agyTab.isRunning
-        if (justFinished) {
-            val lastReply = agyTab.messages.lastOrNull { !it.isUser }
-            if (lastReply != null && lastReply.text.isNotBlank()) {
-                toggleSpeak(lastReply.id, lastReply.text)
-            } else if (!isVoiceListening) {
-                delay(350L)
-                if (agyVoiceCallActive && !agyTab.isRunning) launchVoiceInput()
-            }
-        }
-    }
-
-    LaunchedEffect(agyVoiceCallActive, speakingMessageId, agyTab.isRunning, activeAgent) {
-        if (agyVoiceCallActive &&
-            activeAgent == AgentKind.ANTIGRAVITY &&
-            activeCustomAgent == null &&
-            speakingMessageId == null &&
-            !agyTab.isRunning &&
-            !isVoiceListening &&
-            !prevAgyRunning
-        ) {
-            delay(450L)
-            if (agyVoiceCallActive && speakingMessageId == null && !agyTab.isRunning && !isVoiceListening) {
-                launchVoiceInput()
-            }
-        }
-    }
-
-    LaunchedEffect(activeAgent, activeCustomAgent) {
-        if (agyVoiceCallActive && (activeAgent != AgentKind.ANTIGRAVITY || activeCustomAgent != null)) {
-            agyVoiceCallActive = false
-            runCatching { speechRecognizer?.stopListening() }
-            isVoiceListening = false
-            runCatching { tts.stop() }
-            speakingMessageId = null
-        }
-    }
+    // Voice call state is managed by toggleVoiceCall() and handleTalkerSpoken().
 
     fun loadModels(forAgent: AgentKind = activeAgent, forCustom: CustomAgentProfile? = activeCustomAgent) {
         val targetTab = getOrCreateTab(forAgent, forCustom)
@@ -1015,6 +1112,7 @@ fun TunTunChatScreen(
             runCatching { loadModels(kind, null) }
         }
     }
+    onSwitchAgentForTalker = { kind, custom -> switchAgent(kind, custom) }
 
     LaunchedEffect(currentTab.isRunning, drawerState.isOpen, showSettingsSheet) {
         if (!currentTab.isRunning) {
@@ -1973,6 +2071,52 @@ fun TunTunChatScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     NavigationDrawerItem(
+                        label = { Text("Backup chats") },
+                        icon = { Icon(Icons.Rounded.InsertDriveFile, contentDescription = null) },
+                        selected = false,
+                        onClick = {
+                            scope.launch {
+                                drawerState.close()
+                                val outFile = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val dir = File(bridge.homeDir, "workspace/backups").apply { mkdirs() }
+                                        val file = File(dir, "tuntun_backup_${System.currentTimeMillis()}.json")
+                                        val rootArr = org.json.JSONArray()
+                                        savedSessions.forEach { s ->
+                                            val msgs = resolvedHistoryRepo.loadMessages(s.id)
+                                            val msgArr = org.json.JSONArray()
+                                            msgs.forEach { m ->
+                                                msgArr.put(
+                                                    org.json.JSONObject()
+                                                        .put("id", m.id)
+                                                        .put("isUser", m.isUser)
+                                                        .put("text", m.text)
+                                                )
+                                            }
+                                            rootArr.put(
+                                                org.json.JSONObject()
+                                                    .put("id", s.id)
+                                                    .put("title", s.title)
+                                                    .put("agent", s.agent.id)
+                                                    .put("pinned", s.pinned)
+                                                    .put("messages", msgArr)
+                                            )
+                                        }
+                                        file.writeText(rootArr.toString(2))
+                                        file
+                                    }.getOrNull()
+                                }
+                                if (outFile != null) {
+                                    showToast("Backed up ${savedSessions.size} chats -> ${outFile.name}")
+                                } else {
+                                    showToast("Chat backup failed")
+                                }
+                            }
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
+                    )
+
+                    NavigationDrawerItem(
                         label = { Text("Settings") },
                         icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
                         selected = false,
@@ -1998,8 +2142,6 @@ fun TunTunChatScreen(
                         agentMode = agentMode,
                         isOnline = isOnline,
                         contextUsage = currentTab.contextUsage,
-                        agyVoiceCallActive = agyVoiceCallActive,
-                        onToggleAgyVoiceCall = ::toggleAgyVoiceCall,
                         onContextClick = { showContextDialog = true },
                         onToggleAgentMode = {
                             agentMode = if (agentMode == "build") "plan" else "build"
@@ -2238,7 +2380,7 @@ fun TunTunChatScreen(
                     }
                 }
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    if (agyVoiceCallActive && activeAgent == AgentKind.ANTIGRAVITY && activeCustomAgent == null) {
+                    if (voiceCallActive) {
                         Surface(
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -2263,25 +2405,57 @@ fun TunTunChatScreen(
                                     )
                                     Column {
                                         Text(
-                                            text = "Antigravity Voice Call",
+                                            text = "Live Voice · ${activeCustomAgent?.name ?: activeAgent.displayName}",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.primary,
                                         )
                                         Text(
                                             text = when {
-                                                currentTab.isRunning -> "Thinking..."
-                                                speakingMessageId != null -> "Speaking reply..."
+                                                talkerThinking -> "Thinking..."
+                                                talkerSpeaking || speakingMessageId != null -> "Speaking..."
                                                 isVoiceListening -> "Listening..."
-                                                else -> "Ready · tap Mic or speak"
+                                                talkerLastLine.isNotBlank() -> talkerLastLine
+                                                else -> "Ready · speak naturally"
                                             },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
-                                TextButton(onClick = ::toggleAgyVoiceCall) {
-                                    Text("End", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    TextButton(onClick = { cameraPreviewLauncher.launch(null) }) {
+                                        Text("Cam", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch(Dispatchers.IO) {
+                                                val shot = captureViewToUploadFile(rootView, bridge)
+                                                if (shot != null) {
+                                                    withContext(Dispatchers.Main) {
+                                                        attachedFiles.add(
+                                                            AttachedUpload(
+                                                                name = shot.name,
+                                                                localPath = shot.absolutePath,
+                                                                mimeType = "image/jpeg",
+                                                            )
+                                                        )
+                                                        talkerLastLine = "Screen shared (${shot.name})"
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        Text("Screen", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    TextButton(onClick = ::toggleVoiceCall) {
+                                        Text("End", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                                    }
                                 }
                             }
                         }
@@ -2392,7 +2566,7 @@ fun TunTunChatScreen(
                         },
                         onAttachFiles = { filePickerLauncher.launch(arrayOf("*/*")) },
                         onRemoveAttachment = { path -> attachedFiles.removeAll { it.localPath == path } },
-                        onMicClick = ::launchVoiceInput,
+                        onMicClick = ::toggleVoiceCall,
                         onCancelEdit = {
                             currentTab.editingIndex = null
                             input = TextFieldValue("")
@@ -3302,8 +3476,6 @@ private fun TunTunTopBar(
     agentMode: String,
     isOnline: Boolean,
     contextUsage: Pair<Int, Int>? = null,
-    agyVoiceCallActive: Boolean = false,
-    onToggleAgyVoiceCall: () -> Unit = {},
     onContextClick: () -> Unit = {},
     onToggleAgentMode: () -> Unit,
     onOpenMenu: () -> Unit,
@@ -3434,32 +3606,6 @@ private fun TunTunTopBar(
                                 contentDescription = "Agent Login",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                } else if (activeAgent == AgentKind.ANTIGRAVITY) {
-                    Surface(
-                        onClick = onToggleAgyVoiceCall,
-                        shape = TunTunTokens.Radii.Pill,
-                        color = if (agyVoiceCallActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, if (agyVoiceCallActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Mic,
-                                contentDescription = "Antigravity Voice Call",
-                                tint = if (agyVoiceCallActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = if (agyVoiceCallActive) "Live" else "Voice",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (agyVoiceCallActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }

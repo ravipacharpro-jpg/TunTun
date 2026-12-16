@@ -1031,27 +1031,36 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun synthesizeOpenAiSpeech(apiKey: String, voice: String, text: String): java.io.File? = runCatching {
-        val conn = (URL("https://api.openai.com/v1/audio/speech").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Authorization", "Bearer $apiKey")
-            connectTimeout = 8000
-            readTimeout = 15000
-            doOutput = true
+    private fun synthesizeOpenAiSpeech(apiKey: String, voice: String, text: String): java.io.File? {
+        for (model in listOf("gpt-4o-mini-tts", "tts-1")) {
+            val file = runCatching {
+                val conn = (URL("https://api.openai.com/v1/audio/speech").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+                    connectTimeout = 8000
+                    readTimeout = 15000
+                    doOutput = true
+                }
+                val body = JSONObject().apply {
+                    put("model", model)
+                    put("input", text.take(500))
+                    put("voice", voice)
+                    put("response_format", "mp3")
+                    if (model == "gpt-4o-mini-tts") {
+                        put("instructions", "Speak naturally like a warm, helpful human friend with conversational Hindi/English intonation.")
+                    }
+                }
+                OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+                if (conn.responseCode !in 200..299) return@runCatching null
+                val outFile = java.io.File(cacheDir, "island_tts_${System.currentTimeMillis()}.mp3")
+                conn.inputStream.use { inp -> outFile.outputStream().use { out -> inp.copyTo(out) } }
+                outFile
+            }.getOrNull()
+            if (file != null) return file
         }
-        val body = JSONObject().apply {
-            put("model", "tts-1")
-            put("input", text.take(400))
-            put("voice", voice)
-            put("response_format", "mp3")
-        }
-        OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
-        if (conn.responseCode !in 200..299) return null
-        val outFile = java.io.File(cacheDir, "island_tts_${System.currentTimeMillis()}.mp3")
-        conn.inputStream.use { inp -> outFile.outputStream().use { out -> inp.copyTo(out) } }
-        outFile
-    }.getOrNull()
+        return null
+    }
 
     private var slideAnimator: ValueAnimator? = null
 
