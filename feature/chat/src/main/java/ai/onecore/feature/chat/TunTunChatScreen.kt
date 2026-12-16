@@ -490,6 +490,7 @@ fun TunTunChatScreen(
             val m = custom.defaultModel.ifBlank { custom.models.firstOrNull().orEmpty() }
             return if (m.isNotBlank()) ModelOption("custom:${custom.id}", m, m, isFree = true, supportsReasoning = false) else null
         }
+        if (kind == AgentKind.NOTRACK) return null
         val suffix = if (kind == AgentKind.OPENCODE) "" else "_${kind.id}"
         val savedPid = uiPrefs.getString("sel_model_provider$suffix", null) ?: return null
         if (savedPid.startsWith("custom:")) return null
@@ -893,6 +894,11 @@ fun TunTunChatScreen(
                 }
                 forAgent == AgentKind.ANTIGRAVITY -> {
                     targetTab.availableModels = fetchAgyModels(context)
+                }
+                forAgent == AgentKind.NOTRACK -> {
+                    targetTab.availableModels = listOf(
+                        ModelOption("notrack", "notrack-web", "NoTrack Web (No Login)", isFree = true, supportsReasoning = false),
+                    )
                 }
                 else -> {
                     val m = BridgeCatalog.fetchOpenCodeModels(bridge)
@@ -2070,7 +2076,8 @@ fun TunTunChatScreen(
                         )
                     }
                 }
-                TunTunComposer(
+                if (activeAgent != AgentKind.NOTRACK || activeCustomAgent != null) {
+                    TunTunComposer(
                         value = input,
                         onValueChange = { newVal ->
                             val deltaLen = newVal.text.length - input.text.length
@@ -2128,6 +2135,7 @@ fun TunTunChatScreen(
                         onStop = { stopCurrentGeneration() },
                         onSend = ::sendCurrentMessage,
                     )
+                }
             },
         ) { padding ->
             Box(
@@ -2135,7 +2143,13 @@ fun TunTunChatScreen(
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                if (messages.isEmpty()) {
+                if (activeAgent == AgentKind.NOTRACK && activeCustomAgent == null) {
+                    NoTrackWorkspacePane(
+                        bridge = bridge,
+                        vault = vault,
+                        uiPrefs = uiPrefs,
+                    )
+                } else if (messages.isEmpty()) {
                     val linuxState = moduleInfos.firstOrNull { it.module == ManagedModuleId.LINUX_ENV }?.state
                         ?: ModuleInstallState.NotInstalled
                     val openCodeState = moduleInfos.firstOrNull { it.module == ManagedModuleId.OPENCODE }?.state
@@ -3020,6 +3034,8 @@ private fun TunTunTopBar(
                                 text = if (activeCustomAgent != null) {
                                     selectedModel?.takeIf { it.providerId == "custom:${activeCustomAgent.id}" }?.displayName
                                         ?: activeCustomAgent.defaultModel.ifBlank { activeCustomAgent.displayName }
+                                } else if (activeAgent == AgentKind.NOTRACK) {
+                                    "NoTrack Web (No Login)"
                                 } else if (activeAgent.supportsLocalBridgeOAuth()) {
                                     selectedModel?.takeIf { it.providerId == activeAgent.id }?.displayName
                                         ?: "${activeAgent.displayName} (Default)"
@@ -3139,7 +3155,7 @@ private fun TunTunTopBar(
                         .padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.ANTIGRAVITY).forEach { kind ->
+                    listOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.ANTIGRAVITY, AgentKind.NOTRACK).forEach { kind ->
                         val selected = activeAgent == kind
                         Surface(
                             onClick = { onSelectAgent(kind) },
@@ -3156,7 +3172,7 @@ private fun TunTunTopBar(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                             )
                         }
                     }
