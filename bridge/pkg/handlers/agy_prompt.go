@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -111,6 +112,17 @@ func (h *Handler) AgyPromptHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.HubManager != nil && h.HubManager.IsRunning() {
+		if reply, hubCID, err := h.runPromptViaHub(r.Context(), req); err == nil && strings.TrimSpace(reply) != "" {
+			writeJSON(w, http.StatusOK, map[string]interface{}{
+				"success":      true,
+				"output":       strings.TrimSpace(reply),
+				"conversation": hubCID,
+			})
+			return
+		}
+	}
+
 	// Print mode is a one-shot turn; give it up to ten minutes, as the app's
 	// HTTP client does. Never run through a shell: the prompt is a plain arg.
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
@@ -159,4 +171,118 @@ func (h *Handler) AgyPromptHandler(w http.ResponseWriter, r *http.Request) {
 		"output":       output,
 		"conversation": req.Conversation,
 	})
+}
+
+func (h *Handler) runPromptViaHub(ctx context.Context, req agyPromptRequest) (string, string, error) {
+	_, csrf, _, _ := h.HubManager.GetStatusInfo()
+	baseURL := fmt.Sprintf("http://127.0.0.1:%s/exa.language_server_pb.LanguageServerService", h.HubManager.HubPort)
+	client := &http.Client{Timeout: 30 * time.Second}
+
+	callHub := func(method string, payload interface{}) (map[string]interface{}, error) {
+		raw, _ := json.Marshal(payload)
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/"+method, bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		if csrf != "" {
+			httpReq.Header.Set("x-codeium-csrf-token", csrf)
+		}
+		resp, err := client.Do(httpReq)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("%s HTTP %d: %s", method, resp.StatusCode, strings.TrimSpace(string(body)))
+		}
+		var out map[string]interface{}
+		if err := json.Unmarshal(body, &out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+
+	cid := strings.TrimSpace(req.Conversation)
+	if cid == "" {
+		startBody := map[string]interface{}{
+			"source": "CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT",
+		}
+		if h.Cfg != nil && h.Cfg.WorkspaceDir != "" {
+			uri := "file://" + h.Cfg.WorkspaceDir
+			startBody["workspaceUris"] = []string{uri}
+			startBody["overrideWorkspaceUris"] = []string{uri}
+		}
+		res, err := callHub("StartCascade", startBody)
+		if err != nil {
+			return "", "", err
+		}
+		cid, _ = res["cascadeId"].(string)
+		if cid == "" {
+			return "", "", fmt.Errorf("StartCascade returned no cascadeId")
+		}
+	}
+
+	plannerCfg := map[string]interface{}{
+		"toolConfig": map[string]interface{}{
+			"runCommand": map[string]interface{}{
+				"autoCommandConfig": map[string]interface{}{
+					"autoExecutionPolicy": "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER",
+				},
+			},
+		},
+	}
+	if strings.TrimSpace(req.Model) != "" {
+		plannerCfg["requestedModel"] = map[string]interface{}{"model": strings.TrimSpace(req.Model)}
+	}
+	sendBody := map[string]interface{}{
+		"cascadeId": cid,
+		"items":     []map[string]interface{}{{"text": req.Prompt}},
+		"cascadeConfig": map[string]interface{}{
+			"plannerConfig": plannerCfg,
+		},
+	}
+	if _, err := callHub("SendUserCascadeMessage", sendBody); err != nil {
+		return "", cid, err
+	}
+
+	deadline := time.Now().Add(8 * time.Minute)
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return "", cid, ctx.Err()
+		}
+		time.Sleep(500 * time.Millisecond)
+		trajRes, err := callHub("GetCascadeTrajectory", map[string]interface{}{"cascadeId": cid})
+		if err != nil {
+			continue
+		}
+		traj, _ := trajRes["trajectory"].(map[string]interface{})
+		if traj == nil {
+			continue
+		}
+		status, _ := traj["status"].(string)
+		if status == "CASCADE_RUN_STATUS_RUNNING" || status == "CASCADE_RUN_STATUS_WAITING_FOR_USER" {
+			continue
+		}
+		steps, _ := traj["steps"].([]interface{})
+		for i := len(steps) - 1; i >= 0; i-- {
+			st, _ := steps[i].(map[string]interface{})
+			if st == nil {
+				continue
+			}
+			if pr, _ := st["plannerResponse"].(map[string]interface{}); pr != nil {
+				if txt, _ := pr["modifiedResponse"].(string); strings.TrimSpace(txt) != "" {
+					return txt, cid, nil
+				}
+				if txt, _ := pr["response"].(string); strings.TrimSpace(txt) != "" {
+					return txt, cid, nil
+				}
+			}
+		}
+		if status != "" && status != "CASCADE_RUN_STATUS_IDLE" {
+			return "", cid, fmt.Errorf("cascade ended with status %s", status)
+		}
+	}
+	return "", cid, fmt.Errorf("timed out waiting for AGY Hub response")
 }
