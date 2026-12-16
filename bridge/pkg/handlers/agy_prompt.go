@@ -113,7 +113,15 @@ func (h *Handler) AgyPromptHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.HubManager != nil && h.HubManager.IsRunning() {
-		if reply, hubCID, err := h.runPromptViaHub(r.Context(), req); err == nil && strings.TrimSpace(reply) != "" {
+		reply, hubCID, err := h.runPromptViaHub(r.Context(), req)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]interface{}{
+				"success": false,
+				"error":   "AGY Hub: " + err.Error(),
+			})
+			return
+		}
+		if strings.TrimSpace(reply) != "" {
 			writeJSON(w, http.StatusOK, map[string]interface{}{
 				"success":      true,
 				"output":       strings.TrimSpace(reply),
@@ -240,7 +248,16 @@ func (h *Handler) runPromptViaHub(ctx context.Context, req agyPromptRequest) (st
 		"cascadeId": cid,
 		"items":     []map[string]interface{}{{"text": req.Prompt}},
 		"cascadeConfig": map[string]interface{}{
-			"plannerConfig": plannerCfg,
+			"plannerConfig":  plannerCfg,
+			"executorConfig": map[string]interface{}{"useCoreDirect": true},
+		},
+		"customAgentSpec": map[string]interface{}{
+			"builtinAgent": map[string]interface{}{
+				"defaultAgent": map[string]interface{}{
+					"isGoogle":      false,
+					"isInteractive": true,
+				},
+			},
 		},
 	}
 	if _, err := callHub("SendUserCascadeMessage", sendBody); err != nil {
