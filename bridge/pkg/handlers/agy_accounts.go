@@ -78,14 +78,24 @@ func agyTokenMethod(t map[string]interface{}) string {
 
 // agyTokenKey identifies a login: the refresh token (access tokens change every hour), else the access token.
 func agyTokenKey(t map[string]interface{}) string {
-	inner, _ := t["token"].(map[string]interface{})
-	if inner == nil {
-		return ""
+	if inner, _ := t["token"].(map[string]interface{}); inner != nil {
+		if s, _ := inner["refresh_token"].(string); s != "" {
+			return s
+		}
+		if s, _ := inner["access_token"].(string); s != "" {
+			return s
+		}
 	}
-	if s, _ := inner["refresh_token"].(string); s != "" {
+	if s, _ := t["token"].(string); s != "" {
 		return s
 	}
-	s, _ := inner["access_token"].(string)
+	if s, _ := t["refresh_token"].(string); s != "" {
+		return s
+	}
+	if s, _ := t["access_token"].(string); s != "" {
+		return s
+	}
+	s, _ := t["id_token"].(string)
 	return s
 }
 

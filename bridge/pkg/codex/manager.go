@@ -26,6 +26,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+
+	"gemini-server/pkg/androiddns"
 	"strings"
 	"sync"
 	"time"
@@ -291,6 +293,23 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 	// Android has no /tmp
 	if prefix := m.termuxPrefix(); !hasTmp && prefix != "" {
 		env = append(env, "TMPDIR="+filepath.Join(prefix, "tmp"))
+	}
+	if prefix := m.termuxPrefix(); prefix != "" {
+		certFile := filepath.Join(prefix, "etc", "tls", "cert.pem")
+		if _, err := os.Stat(certFile); err == nil {
+			env = append(env, "SSL_CERT_FILE="+certFile)
+		}
+	}
+	if runtime.GOOS == "android" {
+		if pAddr := androiddns.LocalDNSProxyAddr(); pAddr != "" {
+			env = append(env,
+				"HTTP_PROXY="+pAddr,
+				"HTTPS_PROXY="+pAddr,
+				"http_proxy="+pAddr,
+				"https_proxy="+pAddr,
+				"NO_PROXY=127.0.0.1,localhost",
+			)
+		}
 	}
 	cmd.Env = env
 	return cmd

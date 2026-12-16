@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
 
+	"gemini-server/pkg/androiddns"
 	"gemini-server/pkg/procgroup"
 )
 
@@ -104,7 +106,7 @@ func (h *Handler) AgyPromptHandler(w http.ResponseWriter, r *http.Request) {
 	// 60s, then dumps a long URL into chat. Check the same token file the accounts
 	// endpoint uses and fail fast with an actionable message instead.
 	token, tokenErr := readAgyTokenFile(h.agyLiveTokenPath())
-	if tokenErr != nil || agyTokenIdentity(token) == "" {
+	if tokenErr != nil || (agyTokenIdentity(token) == "" && agyTokenEmail(token) == "") {
 		writeJSON(w, http.StatusUnauthorized, map[string]interface{}{"success": false, "error": agySignInHint})
 		return
 	}
@@ -116,6 +118,19 @@ func (h *Handler) AgyPromptHandler(w http.ResponseWriter, r *http.Request) {
 	cmd := exec.CommandContext(ctx, bin, agyPromptArgs(req)...)
 	procgroup.HideConsole(cmd)
 	cmd.Stdin = nil
+	if h.Cfg != nil && h.Cfg.HomeDir != "" {
+		env := append(os.Environ(), "HOME="+h.Cfg.HomeDir)
+		if pAddr := androiddns.LocalDNSProxyAddr(); pAddr != "" {
+			env = append(env,
+				"HTTP_PROXY="+pAddr,
+				"HTTPS_PROXY="+pAddr,
+				"http_proxy="+pAddr,
+				"https_proxy="+pAddr,
+				"NO_PROXY=127.0.0.1,localhost",
+			)
+		}
+		cmd.Env = env
+	}
 	if h.Cfg.WorkspaceDir != "" {
 		cmd.Dir = h.Cfg.WorkspaceDir
 	}

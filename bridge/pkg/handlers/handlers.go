@@ -145,7 +145,62 @@ func (h *Handler) StatusHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ModelsHandler(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]interface{}{"models": []interface{}{}})
+	var out []map[string]interface{}
+	if h.HubManager != nil && h.HubManager.IsRunning() {
+		_, csrf, _, _ := h.HubManager.GetStatusInfo()
+		hubURL := fmt.Sprintf("http://127.0.0.1:%s/exa.language_server_pb.LanguageServerService/GetUserStatus", h.HubManager.HubPort)
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, hubURL, bytes.NewReader([]byte("{}")))
+		if err == nil {
+			req.Header.Set("Content-Type", "application/json")
+			if csrf != "" {
+				req.Header.Set("x-codeium-csrf-token", csrf)
+			}
+			client := &http.Client{Timeout: 5 * time.Second}
+			if resp, err := client.Do(req); err == nil {
+				defer resp.Body.Close()
+				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+					var body struct {
+						UserStatus struct {
+							CascadeModelConfigData struct {
+								ClientModelConfigs []struct {
+									Label        string `json:"label"`
+									ModelOrAlias struct {
+										Model string `json:"model"`
+										Alias string `json:"alias"`
+									} `json:"modelOrAlias"`
+									SupportsImages bool `json:"supportsImages"`
+								} `json:"clientModelConfigs"`
+							} `json:"cascadeModelConfigData"`
+						} `json:"userStatus"`
+					}
+					if json.NewDecoder(resp.Body).Decode(&body) == nil {
+						for _, mc := range body.UserStatus.CascadeModelConfigData.ClientModelConfigs {
+							id := mc.ModelOrAlias.Model
+							if id == "" {
+								id = mc.ModelOrAlias.Alias
+							}
+							if id == "" {
+								continue
+							}
+							name := mc.Label
+							if name == "" {
+								name = id
+							}
+							out = append(out, map[string]interface{}{
+								"id":          id,
+								"displayName": name,
+								"label":       name,
+							})
+						}
+					}
+				}
+			}
+		}
+	}
+	if out == nil {
+		out = []map[string]interface{}{}
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"models": out})
 }
 
 func (h *Handler) QuotasHandler(w http.ResponseWriter, r *http.Request) {
