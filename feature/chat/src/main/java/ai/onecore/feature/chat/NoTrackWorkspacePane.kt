@@ -117,25 +117,32 @@ private val NOTRACK_HEADLESS_JS = """
     return out;
   }
 
+  function isPlaceholderReply(t) {
+    var s = (t || '').trim().toLowerCase();
+    return s === '' || s === '...' || s === 'thinking' || s === 'thinking...' || s === 'generating...' || s === 'typing...';
+  }
+
   function extractLatestReply() {
-    var msgs = findChatMessages();
-    if (msgs.length > window.__tuntunBaselineCount) {
-      var last = msgs[msgs.length - 1];
-      var md = nodeToMarkdown(last).replace(/\n{3,}/g, '\n\n').trim();
-      if (md && md !== window.__tuntunLastPrompt) return md;
-    }
-    // Class-agnostic fallback: extract text appended after the sent prompt in main/body
     var root = document.querySelector('main') || document.body;
+    // Prefer extracting everything rendered after the user's sent prompt in the chat root,
+    // which stays stable across multi-paragraph / multi-code-block replies.
     var full = nodeToMarkdown(root).replace(/\n{3,}/g, '\n\n').trim();
     if (window.__tuntunLastPrompt) {
       var idx = full.lastIndexOf(window.__tuntunLastPrompt);
       if (idx !== -1) {
         var after = full.slice(idx + window.__tuntunLastPrompt.length).trim();
-        if (after.length > 0) return after;
+        if (!isPlaceholderReply(after)) return after;
       }
     }
+    var msgs = findChatMessages();
+    if (msgs.length > window.__tuntunBaselineCount) {
+      var last = msgs[msgs.length - 1];
+      var md = nodeToMarkdown(last).replace(/\n{3,}/g, '\n\n').trim();
+      if (!isPlaceholderReply(md) && md !== window.__tuntunLastPrompt) return md;
+    }
     if (full.length > window.__tuntunBaselineText.length + 2) {
-      return full.slice(window.__tuntunBaselineText.length).trim();
+      var diff = full.slice(window.__tuntunBaselineText.length).trim();
+      if (!isPlaceholderReply(diff)) return diff;
     }
     return '';
   }
@@ -144,7 +151,7 @@ private val NOTRACK_HEADLESS_JS = """
     var btns = Array.from(document.querySelectorAll('button'));
     return btns.some(function(b) {
       var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '')).toLowerCase();
-      return lbl.includes('stop') && b.offsetParent !== null;
+      return (lbl.includes('stop') || lbl.includes('cancel')) && b.offsetParent !== null;
     });
   }
 
@@ -154,10 +161,13 @@ private val NOTRACK_HEADLESS_JS = """
     if (!window.__tuntunWaitingReply) return;
     var md = extractLatestReply();
     if (!md) return;
-    if (md !== window.__tuntunLastDelta) {
-      window.__tuntunLastDelta = md;
-      if (window.TunTunNoTrack) {
-        window.TunTunNoTrack.onDelta(md);
+    // Keep streaming monotonic so partial/child DOM updates never shrink or erase text.
+    if (md.length >= window.__tuntunLastDelta.length || md.startsWith(window.__tuntunLastDelta)) {
+      if (md !== window.__tuntunLastDelta) {
+        window.__tuntunLastDelta = md;
+        if (window.TunTunNoTrack) {
+          window.TunTunNoTrack.onDelta(md);
+        }
       }
     }
     if (settleTimer) clearTimeout(settleTimer);
@@ -167,14 +177,15 @@ private val NOTRACK_HEADLESS_JS = """
         checkReply();
         return;
       }
-      var finalMd = extractLatestReply() || window.__tuntunLastDelta;
-      if (finalMd) {
+      var latest = extractLatestReply();
+      var finalMd = (latest && latest.length >= window.__tuntunLastDelta.length) ? latest : window.__tuntunLastDelta;
+      if (finalMd && !isPlaceholderReply(finalMd)) {
         window.__tuntunWaitingReply = false;
         if (window.TunTunNoTrack) {
           window.TunTunNoTrack.onComplete(finalMd);
         }
       }
-    }, 1100);
+    }, 2200);
   }
 
   var observer = new MutationObserver(function() {

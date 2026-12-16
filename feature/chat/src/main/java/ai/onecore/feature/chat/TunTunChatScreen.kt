@@ -1014,7 +1014,7 @@ fun TunTunChatScreen(
 
     fun runNoTrackCommandAndContinue(cmd: String) {
         val ntTab = getOrCreateTab(AgentKind.NOTRACK, null)
-        val step = AgentStep(title = "Terminal: ${cmd.take(64)}", detail = "bash · adb · gh · git", state = TaskStepState.RUNNING)
+        val step = AgentStep(title = cmd.lines().firstOrNull()?.take(72) ?: cmd, detail = "Running in TunTun terminal...", state = TaskStepState.RUNNING)
         ntTab.liveSteps.add(step)
         ntTab.isRunning = true
         scope.launch {
@@ -1022,15 +1022,11 @@ fun TunTunChatScreen(
                 runNoTrackTerminalCommand(context, bridge, vault, cmd)
             }
             val idx = ntTab.liveSteps.indexOfFirst { it.id == step.id }
-            val doneStep = step.copy(state = TaskStepState.COMPLETED, detail = resultText.take(200))
-            if (idx >= 0) ntTab.liveSteps[idx] = doneStep else ntTab.liveSteps.add(doneStep)
-            ntTab.messages.add(
-                ChatMessage(
-                    isUser = true,
-                    agent = AgentKind.NOTRACK,
-                    text = "[Terminal Output]\n```text\n$resultText\n```",
-                )
+            val doneStep = step.copy(
+                state = TaskStepState.COMPLETED,
+                detail = "$ $cmd\n\n$resultText",
             )
+            if (idx >= 0) ntTab.liveSteps[idx] = doneStep else ntTab.liveSteps.add(doneStep)
             resolvedHistoryRepo.saveSession(ntTab.currentSessionId, AgentKind.NOTRACK, ntTab.messages.toList())
             noTrackController.sendPrompt("[Terminal Output]\n```text\n$resultText\n```", includeToolPreamble = false)
         }
@@ -1039,31 +1035,41 @@ fun TunTunChatScreen(
     LaunchedEffect(noTrackController) {
         noTrackController.onDeltaCallback = { delta ->
             val ntTab = getOrCreateTab(AgentKind.NOTRACK, null)
-            ntTab.streamingText = delta
+            val incoming = delta.trim()
+            val current = ntTab.streamingText.trim()
+            if (incoming.isNotBlank() && (current.isBlank() || incoming.startsWith(current) || incoming.length >= current.length)) {
+                ntTab.streamingText = incoming
+            }
         }
         noTrackController.onCompleteCallback = { finalText ->
             val ntTab = getOrCreateTab(AgentKind.NOTRACK, null)
-            val trackedSteps = ntTab.liveSteps.toList()
-            ntTab.liveSteps.clear()
-            ntTab.streamingText = ""
-            ntTab.displayedStreamText = ""
-            ntTab.messages.add(
-                ChatMessage(
-                    isUser = false,
-                    agent = AgentKind.NOTRACK,
-                    text = finalText,
-                    steps = trackedSteps,
-                )
-            )
-            ntTab.isRunning = false
-            scope.launch {
-                resolvedHistoryRepo.saveSession(ntTab.currentSessionId, AgentKind.NOTRACK, ntTab.messages.toList())
-            }
-            extractShellCommandFromReply(finalText)?.let { cmd ->
-                if (noTrackAlwaysOn) {
-                    runNoTrackCommandAndContinue(cmd)
-                } else {
-                    noTrackPendingCmd = cmd
+            val cleanFinal = finalText.trim()
+            if (cleanFinal.isNotBlank()) {
+                val trackedSteps = ntTab.liveSteps.toList()
+                ntTab.liveSteps.clear()
+                ntTab.streamingText = ""
+                ntTab.displayedStreamText = ""
+                val alreadyAdded = ntTab.messages.lastOrNull()?.let { !it.isUser && it.text.trim() == cleanFinal } == true
+                if (!alreadyAdded) {
+                    ntTab.messages.add(
+                        ChatMessage(
+                            isUser = false,
+                            agent = AgentKind.NOTRACK,
+                            text = cleanFinal,
+                            steps = trackedSteps,
+                        )
+                    )
+                }
+                ntTab.isRunning = false
+                scope.launch {
+                    resolvedHistoryRepo.saveSession(ntTab.currentSessionId, AgentKind.NOTRACK, ntTab.messages.toList())
+                }
+                extractShellCommandFromReply(cleanFinal)?.let { cmd ->
+                    if (noTrackAlwaysOn) {
+                        runNoTrackCommandAndContinue(cmd)
+                    } else {
+                        noTrackPendingCmd = cmd
+                    }
                 }
             }
         }
