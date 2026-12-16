@@ -880,126 +880,6 @@ fun TunTunChatScreen(
         engine
     }
 
-    fun speakTalkerReply(rawText: String) {
-        val clean = rawText
-            .replace(Regex("```[\\s\\S]*?```"), " code snippet ")
-            .replace("`", "")
-            .replace("**", "")
-            .replace("#", "")
-            .trim()
-        if (clean.isBlank()) return
-        talkerLastLine = clean
-        talkerSpeaking = true
-        scope.launch {
-            val neuralFile = withContext(Dispatchers.IO) {
-                synthesizeNeuralSpeechFile(context, vault, clean)
-            }
-            if (neuralFile != null && voiceCallActive) {
-                runCatching { tts.stop() }
-                speakingMessageId = null
-                runCatching { neuralPlayer?.stop(); neuralPlayer?.release() }
-                neuralPlayer = playNeuralAudioFile(neuralFile) {
-                    scope.launch(Dispatchers.Main) {
-                        runCatching { neuralPlayer?.release() }
-                        neuralPlayer = null
-                        talkerSpeaking = false
-                        if (voiceCallActive && !isVoiceListening && !talkerThinking) {
-                            delay(260L)
-                            if (voiceCallActive && !isVoiceListening && !talkerThinking) {
-                                launchVoiceInput()
-                            }
-                        }
-                    }
-                }
-            } else if (voiceCallActive) {
-                // Fallback to Android neural TTS; LaunchedEffect below handles completion & mic re-arm.
-                val uttId = "talker-${System.currentTimeMillis()}"
-                toggleSpeak(uttId, clean)
-            } else {
-                talkerSpeaking = false
-            }
-        }
-    }
-
-    fun handleTalkerSpoken(spoken: String) {
-        if (!voiceCallActive || spoken.isBlank()) return
-        talkerHistory.add(TalkerTurn(role = "user", text = spoken))
-        while (talkerHistory.size > 16) talkerHistory.removeAt(0)
-        talkerThinking = true
-        talkerLastLine = "Thinking..."
-        scope.launch {
-            val attachedPaths = attachedFiles.map { it.localPath }
-            val decision = withContext(Dispatchers.IO) {
-                queryTalkerAssistant(
-                    context = context,
-                    bridge = bridge,
-                    vault = vault,
-                    activeAgent = activeAgent,
-                    history = talkerHistory.toList(),
-                    userSpeech = spoken,
-                    attachedPaths = attachedPaths,
-                )
-            }
-            talkerThinking = false
-            if (!voiceCallActive) return@launch
-            if (decision.spokenReply.isNotBlank()) {
-                talkerHistory.add(TalkerTurn(role = "assistant", text = decision.spokenReply))
-                while (talkerHistory.size > 16) talkerHistory.removeAt(0)
-                speakTalkerReply(decision.spokenReply)
-            } else if (!isVoiceListening) {
-                delay(300L)
-                if (voiceCallActive) launchVoiceInput()
-            }
-            if (!decision.sendTask.isNullOrBlank()) {
-                val targetAgent = decision.switchAgent ?: activeAgent
-                if (targetAgent != activeAgent || activeCustomAgent != null) {
-                    onSwitchAgentForTalker?.invoke(targetAgent, null)
-                }
-                input = TextFieldValue(decision.sendTask, TextRange(decision.sendTask.length))
-                pendingVoiceSend = true
-            }
-        }
-    }
-
-    onVoiceCallSpeechResult = { spoken -> handleTalkerSpoken(spoken) }
-
-    fun toggleVoiceCall() {
-        if (voiceCallActive) {
-            voiceCallActive = false
-            talkerThinking = false
-            talkerSpeaking = false
-            runCatching { speechRecognizer?.stopListening() }
-            isVoiceListening = false
-            voiceRms = 0f
-            runCatching { neuralPlayer?.stop(); neuralPlayer?.release() }
-            neuralPlayer = null
-            runCatching { tts.stop() }
-            speakingMessageId = null
-        } else {
-            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            voiceCallActive = true
-            talkerLastLine = "Listening... bolke discuss karein"
-            if (granted) {
-                if (!isVoiceListening) startInlineListening()
-            } else {
-                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        }
-    }
-
-    // Re-arm mic when fallback Android TTS finishes speaking during Live Talker Voice Call.
-    LaunchedEffect(voiceCallActive, talkerSpeaking, speakingMessageId, talkerThinking, isVoiceListening) {
-        if (voiceCallActive && talkerSpeaking && speakingMessageId == null && neuralPlayer == null) {
-            talkerSpeaking = false
-            if (!talkerThinking && !isVoiceListening) {
-                delay(280L)
-                if (voiceCallActive && !talkerThinking && !isVoiceListening) {
-                    launchVoiceInput()
-                }
-            }
-        }
-    }
-
     DisposableEffect(tts) {
         onDispose {
             runCatching { neuralPlayer?.stop(); neuralPlayer?.release() }
@@ -1046,7 +926,126 @@ fun TunTunChatScreen(
         tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, messageId)
     }
 
-    // Voice call state is managed by toggleVoiceCall() and handleTalkerSpoken().
+    fun speakTalkerReply(rawText: String) {
+        val clean = rawText
+            .replace(Regex("```[\\s\\S]*?```"), " code snippet ")
+            .replace("`", "")
+            .replace("**", "")
+            .replace("#", "")
+            .trim()
+        if (clean.isBlank()) return
+        talkerLastLine = clean
+        talkerSpeaking = true
+        scope.launch {
+            val neuralFile = withContext(Dispatchers.IO) {
+                synthesizeNeuralSpeechFile(context, vault, clean)
+            }
+            if (neuralFile != null && voiceCallActive) {
+                runCatching { tts.stop() }
+                speakingMessageId = null
+                runCatching { neuralPlayer?.stop(); neuralPlayer?.release() }
+                neuralPlayer = playNeuralAudioFile(neuralFile) {
+                    scope.launch(Dispatchers.Main) {
+                        runCatching { neuralPlayer?.release() }
+                        neuralPlayer = null
+                        talkerSpeaking = false
+                        if (voiceCallActive && !isVoiceListening && !talkerThinking) {
+                            delay(260L)
+                            if (voiceCallActive && !isVoiceListening && !talkerThinking) {
+                                launchVoiceInput()
+                            }
+                        }
+                    }
+                }
+            } else if (voiceCallActive) {
+                // Fallback to Android neural TTS; LaunchedEffect below handles completion & mic re-arm.
+                val uttId = "talker-${System.currentTimeMillis()}"
+                toggleSpeak(uttId, clean)
+            } else {
+                talkerSpeaking = false
+            }
+        }
+    }
+
+    fun handleTalkerSpoken(spoken: String) {
+        if (!voiceCallActive || spoken.isBlank()) return
+        talkerHistory.add(TalkerTurn(isUser = true, text = spoken))
+        while (talkerHistory.size > 16) talkerHistory.removeAt(0)
+        talkerThinking = true
+        talkerLastLine = "Thinking..."
+        scope.launch {
+            val attachedPaths = attachedFiles.map { it.localPath }
+            val decision = withContext(Dispatchers.IO) {
+                queryTalkerAssistant(
+                    context = context,
+                    bridge = bridge,
+                    vault = vault,
+                    activeAgent = activeAgent,
+                    history = talkerHistory.toList(),
+                    userSpeech = spoken,
+                    attachedPaths = attachedPaths,
+                )
+            }
+            talkerThinking = false
+            if (!voiceCallActive) return@launch
+            if (decision.spokenReply.isNotBlank()) {
+                talkerHistory.add(TalkerTurn(isUser = false, text = decision.spokenReply))
+                while (talkerHistory.size > 16) talkerHistory.removeAt(0)
+                speakTalkerReply(decision.spokenReply)
+            } else if (!isVoiceListening) {
+                delay(300L)
+                if (voiceCallActive) launchVoiceInput()
+            }
+            val task = decision.taskToSend
+            if (!task.isNullOrBlank()) {
+                val targetAgent = decision.switchAgent ?: activeAgent
+                if (targetAgent != activeAgent || activeCustomAgent != null) {
+                    onSwitchAgentForTalker?.invoke(targetAgent, null)
+                }
+                input = TextFieldValue(task, TextRange(task.length))
+                pendingVoiceSend = true
+            }
+        }
+    }
+
+    onVoiceCallSpeechResult = { spoken -> handleTalkerSpoken(spoken) }
+
+    fun toggleVoiceCall() {
+        if (voiceCallActive) {
+            voiceCallActive = false
+            talkerThinking = false
+            talkerSpeaking = false
+            runCatching { speechRecognizer?.stopListening() }
+            isVoiceListening = false
+            voiceRms = 0f
+            runCatching { neuralPlayer?.stop(); neuralPlayer?.release() }
+            neuralPlayer = null
+            runCatching { tts.stop() }
+            speakingMessageId = null
+        } else {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            voiceCallActive = true
+            talkerLastLine = "Listening... bolke discuss karein"
+            if (granted) {
+                if (!isVoiceListening) startInlineListening()
+            } else {
+                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    // Re-arm mic when fallback Android TTS finishes speaking during Live Talker Voice Call.
+    LaunchedEffect(voiceCallActive, talkerSpeaking, speakingMessageId, talkerThinking, isVoiceListening) {
+        if (voiceCallActive && talkerSpeaking && speakingMessageId == null && neuralPlayer == null) {
+            talkerSpeaking = false
+            if (!talkerThinking && !isVoiceListening) {
+                delay(280L)
+                if (voiceCallActive && !talkerThinking && !isVoiceListening) {
+                    launchVoiceInput()
+                }
+            }
+        }
+    }
 
     fun loadModels(forAgent: AgentKind = activeAgent, forCustom: CustomAgentProfile? = activeCustomAgent) {
         val targetTab = getOrCreateTab(forAgent, forCustom)
@@ -2405,7 +2404,7 @@ fun TunTunChatScreen(
                                     )
                                     Column {
                                         Text(
-                                            text = "Live Voice · ${activeCustomAgent?.name ?: activeAgent.displayName}",
+                                            text = "Live Voice · ${activeCustomAgent?.displayName ?: activeAgent.displayName}",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.primary,
