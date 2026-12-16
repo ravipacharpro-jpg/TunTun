@@ -10,7 +10,6 @@ coroutines = "1.9.0"
 securityCrypto = "1.1.0-alpha06"
 commonsCompress = "1.27.1"
 xz = "1.9"
-playServicesAds = "23.6.0"
 shizuku = "13.1.5"
 
 [libraries]
@@ -28,6 +27,5 @@ androidx-security-crypto = { group = "androidx.security", name = "security-crypt
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 tukaani-xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
-play-services-ads = { group = "com.google.android.gms", name = "play-services-ads", version.ref = "playServicesAds" }
 shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
 shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }

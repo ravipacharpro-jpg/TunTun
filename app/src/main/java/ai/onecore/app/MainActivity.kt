@@ -27,20 +27,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.google.android.gms.ads.MobileAds
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TunTunDiagnostics.installCrashHandler(this)
-        runCatching {
-            // AdMob is the only ad network. No third-party consent dialog at first launch.
-            MobileAds.initialize(this) {
-                Log.i("TunTunAds", "AdMob initialized (appId=${BuildConfig.ADMOB_APP_ID})")
-            }
-        }.onFailure {
-            Log.e("TunTunAds", "AdMob init failed (appId=${BuildConfig.ADMOB_APP_ID})", it)
-        }
         // Share-to-TunTun: text/links from any app (and tuntun:// links) land in the composer.
         intent?.let { incoming ->
             val shared = when (incoming.action) {
@@ -105,8 +96,6 @@ class MainActivity : ComponentActivity() {
                     bridge = bridge,
                     moduleManager = moduleManager,
                     historyRepo = historyRepo,
-                    admobNativeUnitId = BuildConfig.ADMOB_NATIVE_UNIT_ID,
-                    admobBannerUnitId = BuildConfig.ADMOB_BANNER_UNIT_ID,
                 )
             }
         }

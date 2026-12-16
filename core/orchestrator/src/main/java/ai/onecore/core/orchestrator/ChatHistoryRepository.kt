@@ -61,6 +61,7 @@ class ChatHistoryRepository(context: Context) {
                                     detail = s.optString("detail"),
                                     state = st,
                                     phase = s.optInt("phase", 0),
+                                    diff = s.optString("diff").ifBlank { null },
                                 )
                             )
                         }
@@ -89,6 +90,7 @@ class ChatHistoryRepository(context: Context) {
                                                     detail = s.optString("detail"),
                                                     state = st,
                                                     phase = s.optInt("phase", 0),
+                                                    diff = s.optString("diff").ifBlank { null },
                                                 )
                                             )
                                         }
@@ -142,6 +144,7 @@ class ChatHistoryRepository(context: Context) {
                         .put("detail", s.detail)
                         .put("state", s.state.name)
                         .put("phase", s.phase)
+                        .put("diff", s.diff ?: "")
                 )
             }
             val segsArr = JSONArray()
@@ -162,6 +165,7 @@ class ChatHistoryRepository(context: Context) {
                                     .put("detail", s.detail)
                                     .put("state", s.state.name)
                                     .put("phase", s.phase)
+                                    .put("diff", s.diff ?: "")
                             )
                         }
                         segsArr.put(

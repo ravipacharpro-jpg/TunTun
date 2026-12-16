@@ -3,6 +3,7 @@ package ai.onecore.feature.chat
 import ai.onecore.core.design.ModuleInstallAction
 import ai.onecore.core.design.TunTunMarkdownText
 import ai.onecore.core.design.TunTunTokens
+import ai.onecore.core.design.decodeSampledBitmap
 import ai.onecore.core.orchestrator.AgentKind
 import ai.onecore.core.orchestrator.AgentStep
 import ai.onecore.core.orchestrator.AppReleaseInfo
@@ -26,6 +27,7 @@ import ai.onecore.core.orchestrator.TunTunOrchestrator
 import ai.onecore.core.orchestrator.OpenCodeCommand
 import ai.onecore.core.orchestrator.OpenCodeIntegration
 import ai.onecore.core.orchestrator.OrchestratorEvent
+import ai.onecore.core.orchestrator.PendingPermission
 import ai.onecore.core.orchestrator.PendingQuestion
 import ai.onecore.core.orchestrator.QuestionOption
 import ai.onecore.core.orchestrator.TaskStepState
@@ -56,6 +58,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -391,8 +394,6 @@ fun TunTunChatScreen(
     bridge: BridgeProcessManager,
     moduleManager: ModuleManager,
     historyRepo: ChatHistoryRepository? = null,
-    admobNativeUnitId: String = "",
-    admobBannerUnitId: String = "",
     orchestrator: TunTunOrchestrator = remember(bridge) { TunTunOrchestrator(bridge) },
 ) {
     val context = LocalContext.current
@@ -494,6 +495,21 @@ fun TunTunChatScreen(
     var pendingQuestion by remember { mutableStateOf<PendingQuestion?>(null) }
     var questionSending by remember { mutableStateOf(false) }
     var questionError by remember { mutableStateOf<String?>(null) }
+    var pendingPermission by remember { mutableStateOf<PendingPermission?>(null) }
+    var permissionSending by remember { mutableStateOf(false) }
+
+    BackHandler(
+        enabled = showSettingsSheet || showSetupSheet || showObscuraSheet || showGitHubSignIn || showContextDialog || drawerState.isOpen,
+    ) {
+        when {
+            showGitHubSignIn -> showGitHubSignIn = false
+            showObscuraSheet -> showObscuraSheet = false
+            showSetupSheet -> showSetupSheet = false
+            showSettingsSheet -> showSettingsSheet = false
+            showContextDialog -> showContextDialog = false
+            drawerState.isOpen -> scope.launch { drawerState.close() }
+        }
+    }
     var pendingTokenRemoval by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingAppUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
@@ -983,6 +999,8 @@ fun TunTunChatScreen(
         pendingQuestion = null
         questionSending = false
         questionError = null
+        pendingPermission = null
+        permissionSending = false
         runError = null
         retryPrompt = null
         currentSessionId = resolvedHistoryRepo.newSessionId()
@@ -1000,6 +1018,8 @@ fun TunTunChatScreen(
             pendingQuestion = null
             questionSending = false
             questionError = null
+            pendingPermission = null
+            permissionSending = false
             currentSessionId = session.id
             chatRemoteSessionId = session.remoteSessionId
             activeRemoteSessionId = null
@@ -1037,6 +1057,8 @@ fun TunTunChatScreen(
         pendingQuestion = null
         questionSending = false
         questionError = null
+        pendingPermission = null
+        permissionSending = false
         isRunning = false
     }
 
@@ -1192,9 +1214,21 @@ fun TunTunChatScreen(
                             }
                             questionSending = false
                         }
+                        is OrchestratorEvent.PermissionAsked -> {
+                            pendingPermission = event.permission
+                            permissionSending = false
+                        }
+                        is OrchestratorEvent.PermissionClosed -> {
+                            if (event.permissionId.isBlank() || pendingPermission?.permissionId == event.permissionId) {
+                                pendingPermission = null
+                            }
+                            permissionSending = false
+                        }
                         is OrchestratorEvent.Completed -> {
                             pendingQuestion = null
                             questionSending = false
+                            pendingPermission = null
+                            permissionSending = false
                             // Carry the phase each step had on screen into the stored message, so
                             // before/after-text cards keep their order after the live feed disappears.
                             val trackedSteps = liveSteps.toList()
@@ -1894,6 +1928,67 @@ fun TunTunChatScreen(
                         questionSending = false
                     }
                 }
+                if (pendingPermission != null) {
+                    val perm = pendingPermission!!
+                    Surface(
+                        shape = TunTunTokens.Radii.Card,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Permission requested: ${perm.action}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (perm.resources.isNotEmpty()) {
+                                Text(
+                                    text = perm.resources.joinToString("\n"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                val sendPermReply: (String) -> Unit = { decision ->
+                                    if (!permissionSending) {
+                                        permissionSending = true
+                                        scope.launch {
+                                            runCatching { orchestrator.replyPermission(perm, decision) }
+                                            if (pendingPermission?.permissionId == perm.permissionId) {
+                                                pendingPermission = null
+                                            }
+                                            permissionSending = false
+                                        }
+                                    }
+                                }
+                                Button(
+                                    onClick = { sendPermReply("once") },
+                                    enabled = !permissionSending,
+                                ) { Text("Allow once") }
+                                OutlinedButton(
+                                    onClick = { sendPermReply("always") },
+                                    enabled = !permissionSending,
+                                ) { Text("Always") }
+                                TextButton(
+                                    onClick = { sendPermReply("reject") },
+                                    enabled = !permissionSending,
+                                ) { Text("Deny", color = MaterialTheme.colorScheme.error) }
+                            }
+                        }
+                    }
+                }
                 if (pendingQuestion != null) {
                     Dialog(
                         onDismissRequest = {},
@@ -2058,9 +2153,6 @@ fun TunTunChatScreen(
                         LocalDensity provides Density(baseDensity.density, baseDensity.fontScale * chatFontScale)
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
-                        val recentUserIndices = remember(messages.size) {
-                            messages.indices.filter { messages[it].isUser }.takeLast(3).toSet()
-                        }
                         LazyColumn(
                             state = listState,
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -2118,16 +2210,6 @@ fun TunTunChatScreen(
                                     null
                                 },
                             )
-                            if (msg.isUser && idx in recentUserIndices && admobNativeUnitId.isNotBlank()) {
-                                val nextMsgText = messages.getOrNull(idx + 1)?.text.orEmpty().lowercase()
-                                val isQuotaMsg = listOf("token", "limit", "quota", "429", "credit", "exhausted", "rate limit").any { nextMsgText.contains(it) }
-                                NativeAdCard(
-                                    adUnitId = admobNativeUnitId,
-                                    adMobBannerUnitId = admobBannerUnitId,
-                                    promptKey = "$currentSessionId:${msg.id}",
-                                    topicHint = if (isQuotaMsg) "free_tokens_limit" else msg.text,
-                                )
-                            }
                         }
                         if (imageGenProgress != null) {
                             item(key = "image-gen-card") {
@@ -3432,9 +3514,7 @@ private fun MessageBubble(
     ) {
         if (!msg.isUser && msg.segments.isNotEmpty()) {
             if (!msg.imagePath.isNullOrBlank()) {
-                val bmp = remember(msg.imagePath) {
-                    runCatching { BitmapFactory.decodeFile(msg.imagePath)?.asImageBitmap() }.getOrNull()
-                }
+                val bmp = remember(msg.imagePath) { decodeSampledBitmap(msg.imagePath) }
                 if (bmp != null) {
                     Image(
                         bitmap = bmp,
@@ -3474,11 +3554,7 @@ private fun MessageBubble(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
                     modifier = Modifier.widthIn(max = 320.dp),
                 ) {
-                    val userBmp = remember(msg.imagePath) {
-                        msg.imagePath?.let { path ->
-                            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
-                        }
-                    }
+                    val userBmp = remember(msg.imagePath) { decodeSampledBitmap(msg.imagePath) }
                     if (userBmp != null) {
                         Column(
                             modifier = Modifier.padding(10.dp),
@@ -3521,9 +3597,7 @@ private fun MessageBubble(
                     )
                 }
             } else if (!msg.imagePath.isNullOrBlank()) {
-                val bmp = remember(msg.imagePath) {
-                    runCatching { BitmapFactory.decodeFile(msg.imagePath)?.asImageBitmap() }.getOrNull()
-                }
+                val bmp = remember(msg.imagePath) { decodeSampledBitmap(msg.imagePath) }
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -3978,33 +4052,73 @@ private fun AgentStepCard(step: AgentStep, isLive: Boolean = false) {
                     modifier = Modifier.size(16.dp),
                 )
             }
-            if (expanded && step.detail.isNotBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = step.detail,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = if ('\n' in step.detail) {
-                            androidx.compose.ui.text.font.FontFamily.Monospace
+            if (expanded && (step.detail.isNotBlank() || !step.diff.isNullOrBlank())) {
+                if (step.detail.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = step.detail,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = if ('\n' in step.detail) {
+                                androidx.compose.ui.text.font.FontFamily.Monospace
+                            } else {
+                                androidx.compose.ui.text.font.FontFamily.Default
+                            },
+                        ),
+                        color = if (step.state == TaskStepState.FAILED) {
+                            MaterialTheme.colorScheme.error
                         } else {
-                            androidx.compose.ui.text.font.FontFamily.Default
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                    ),
-                    color = if (step.state == TaskStepState.FAILED) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 10,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                        maxLines = 10,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (!step.diff.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            step.diff.lines().take(24).forEach { line ->
+                                val lineColor = when {
+                                    line.startsWith("+") && !line.startsWith("+++") -> Color(0xFF2E7D32)
+                                    line.startsWith("-") && !line.startsWith("---") -> Color(0xFFC62828)
+                                    line.startsWith("@@") -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                val bgColor = when {
+                                    line.startsWith("+") && !line.startsWith("+++") -> Color(0xFF2E7D32).copy(alpha = 0.12f)
+                                    line.startsWith("-") && !line.startsWith("---") -> Color(0xFFC62828).copy(alpha = 0.12f)
+                                    else -> Color.Transparent
+                                }
+                                Text(
+                                    text = line,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    ),
+                                    color = lineColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(bgColor)
+                                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                    }
+                }
                 TextButton(
                     onClick = {
-                        clipboard.setText(AnnotatedString(step.detail))
+                        clipboard.setText(AnnotatedString(step.diff?.takeIf { it.isNotBlank() } ?: step.detail))
                         stepHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     },
                 ) {
                     Text(
-                        text = "Copy output",
+                        text = if (!step.diff.isNullOrBlank()) "Copy diff" else "Copy output",
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }

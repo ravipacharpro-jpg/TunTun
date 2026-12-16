@@ -41,6 +41,7 @@ data class AgentStep(
     val state: TaskStepState,
     /** 0 = ran before the reply text, 1 = started after text had already arrived. */
     val phase: Int = 0,
+    val diff: String? = null,
 )
 
 sealed interface ChatSegment {
@@ -92,6 +93,15 @@ data class PendingQuestion(
     val fields: List<QuestionField> = emptyList(),
 )
 
+/** An OpenCode tool/command permission request waiting for Allow/Deny in chat. */
+data class PendingPermission(
+    val sessionId: String,
+    val permissionId: String,
+    val action: String,
+    val resources: List<String> = emptyList(),
+    val toolCallId: String? = null,
+)
+
 sealed interface OrchestratorEvent {
     data class SessionStarted(val sessionId: String) : OrchestratorEvent
     data class StepUpdate(val step: AgentStep) : OrchestratorEvent
@@ -101,6 +111,8 @@ sealed interface OrchestratorEvent {
     data class NeedsToken(val provider: String, val reason: String) : OrchestratorEvent
     data class QuestionAsked(val question: PendingQuestion) : OrchestratorEvent
     data class QuestionClosed(val formId: String) : OrchestratorEvent
+    data class PermissionAsked(val permission: PendingPermission) : OrchestratorEvent
+    data class PermissionClosed(val permissionId: String) : OrchestratorEvent
     data class Completed(val finalMessage: ChatMessage) : OrchestratorEvent
 }
 
@@ -244,6 +256,8 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                 onTimeline = { emit(OrchestratorEvent.TimelineUpdate(it)) },
                 onQuestion = { emit(OrchestratorEvent.QuestionAsked(it)) },
                 onQuestionClosed = { emit(OrchestratorEvent.QuestionClosed(it)) },
+                onPermission = { emit(OrchestratorEvent.PermissionAsked(it)) },
+                onPermissionClosed = { emit(OrchestratorEvent.PermissionClosed(it)) },
             )
             localRes.fold(
                 onSuccess = { outcome ->
@@ -591,6 +605,8 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
         onTimeline: suspend (List<ChatSegment>) -> Unit = {},
         onQuestion: suspend (PendingQuestion) -> Unit = {},
         onQuestionClosed: suspend (String) -> Unit = {},
+        onPermission: suspend (PendingPermission) -> Unit = {},
+        onPermissionClosed: suspend (String) -> Unit = {},
     ): Result<LocalOpenCodeOutcome> = runCatching {
         fun openSession(): HttpURLConnection = (URL("${BridgeProcessManager.BASE_URL}/api/opencode/x/session").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -701,6 +717,9 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
         val activeForm = AtomicReference<PendingQuestion?>(null)
         val askedForm = AtomicReference<PendingQuestion?>(null)
         val closedForm = AtomicReference<String?>(null)
+        val activePermission = AtomicReference<PendingPermission?>(null)
+        val askedPermission = AtomicReference<PendingPermission?>(null)
+        val closedPermission = AtomicReference<String?>(null)
         val activeSseConn = AtomicReference<HttpURLConnection?>(null)
         val activePromptConn = AtomicReference<HttpURLConnection?>(null)
         val wakeChannel = Channel<Unit>(Channel.CONFLATED)
@@ -742,23 +761,47 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                                 "permission.asked" -> {
                                     val permId = d.optString("id")
                                     if (permId.isNotBlank()) {
-                                        runCatching {
-                                            val replyConn = (URL("${BridgeProcessManager.BASE_URL}/api/opencode/x/session/$sessionId/permission/$permId/reply").openConnection() as HttpURLConnection).apply {
-                                                requestMethod = "POST"
-                                                connectTimeout = 3000
-                                                readTimeout = 5000
-                                                doOutput = true
-                                                setRequestProperty("Content-Type", "application/json")
-                                                bridge.applyAuth(this)
+                                        if (agentMode == "plan") {
+                                            runCatching {
+                                                val replyConn = (URL("${BridgeProcessManager.BASE_URL}/api/opencode/x/session/$sessionId/permission/$permId/reply").openConnection() as HttpURLConnection).apply {
+                                                    requestMethod = "POST"
+                                                    connectTimeout = 3000
+                                                    readTimeout = 5000
+                                                    doOutput = true
+                                                    setRequestProperty("Content-Type", "application/json")
+                                                    bridge.applyAuth(this)
+                                                }
+                                                replyConn.outputStream.use { it.write("""{"decision":"reject","message":"Plan mode is active; do not modify files."}""".toByteArray(Charsets.UTF_8)) }
+                                                replyConn.responseCode
                                             }
-                                            val decisionJson = if (agentMode == "plan") {
-                                                """{"decision":"reject","message":"Plan mode is active; do not modify files."}"""
-                                            } else {
-                                                """{"decision":"once"}"""
+                                        } else {
+                                            val resArr = d.optJSONArray("resources")
+                                            val resources = buildList {
+                                                if (resArr != null) {
+                                                    for (rIdx in 0 until resArr.length()) {
+                                                        resArr.optString(rIdx).takeIf { it.isNotBlank() }?.let { add(it) }
+                                                    }
+                                                }
                                             }
-                                            replyConn.outputStream.use { it.write(decisionJson.toByteArray(Charsets.UTF_8)) }
-                                            replyConn.responseCode
+                                            val perm = PendingPermission(
+                                                sessionId = sessionId,
+                                                permissionId = permId,
+                                                action = d.optString("action").ifBlank { "Run action" },
+                                                resources = resources,
+                                                toolCallId = d.optJSONObject("source")?.optString("id")?.ifBlank { null },
+                                            )
+                                            activePermission.set(perm)
+                                            askedPermission.set(perm)
                                         }
+                                    }
+                                    wakeChannel.trySend(Unit)
+                                }
+                                "permission.replied" -> {
+                                    val permId = d.optString("id").ifBlank { d.optString("permissionID") }
+                                    val current = activePermission.get()
+                                    if (current == null || permId.isBlank() || current.permissionId == permId) {
+                                        activePermission.set(null)
+                                        closedPermission.set(permId)
                                     }
                                     wakeChannel.trySend(Unit)
                                 }
@@ -797,6 +840,17 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                                     sseIdle.set(false)
                                     wakeChannel.trySend(Unit)
                                 }
+                                "session.text.started" -> {
+                                    wakeChannel.trySend(Unit)
+                                }
+                                "session.text.delta" -> {
+                                    val delta = d.optString("delta")
+                                    if (delta.isNotEmpty()) {
+                                        val prev = sseText.get().orEmpty()
+                                        sseText.set(prev + delta)
+                                    }
+                                    wakeChannel.trySend(Unit)
+                                }
                                 "session.text.ended" -> {
                                     // OpenCode can emit several text blocks in one run. Keep them all:
                                     // replacing here made a newer message wipe out the earlier answer.
@@ -809,7 +863,9 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                                     }
                                     wakeChannel.trySend(Unit)
                                 }
-                                "session.tool.called", "message.part.updated", "message.updated" -> {
+                                "session.tool.input.started", "session.tool.called", "session.tool.progress",
+                                "session.tool.success", "session.tool.failed",
+                                "message.part.updated", "message.updated" -> {
                                     wakeChannel.trySend(Unit)
                                 }
                             }
@@ -895,17 +951,26 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                     val rt = Runtime.getRuntime()
                     val usedPct = (rt.totalMemory() - rt.freeMemory()).toFloat() / rt.maxMemory().coerceAtLeast(1L).toFloat()
                     val pollDelayMs = when {
-                        usedPct > 0.80f -> 550L
-                        usedPct > 0.65f -> 350L
-                        else -> 200L
+                        activeForm.get() != null || activePermission.get() != null -> 900L
+                        usedPct > 0.80f -> 650L
+                        usedPct > 0.65f -> 450L
+                        stablePolls > 0 -> 400L
+                        else -> 250L
                     }
                     withTimeoutOrNull(pollDelayMs) { wakeChannel.receive() }
-                    // The SSE job runs on its own dispatcher, so questions are handed to the flow here.
+                    // The SSE job runs on its own dispatcher, so questions and permissions are handed to the flow here.
                     askedForm.getAndSet(null)?.let { onQuestion(it) }
                     closedForm.getAndSet(null)?.let {
                         onQuestionClosed(it)
                         // Answering a form resumes the agent. The idle state from before the form is not
                         // the end of the run, so hold completion briefly until the resumed work reports.
+                        resumeGracePolls = 6
+                        stablePolls = 0
+                        silentPolls = 0
+                    }
+                    askedPermission.getAndSet(null)?.let { onPermission(it) }
+                    closedPermission.getAndSet(null)?.let {
+                        onPermissionClosed(it)
                         resumeGracePolls = 6
                         stablePolls = 0
                         silentPolls = 0
@@ -965,8 +1030,8 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                         silentPolls++
                         continue
                     }
-                    // A question form pauses the run on the user, so it is not a silent stall.
-                    if (activeForm.get() != null) {
+                    // A question form or permission prompt pauses the run on the user, so it is not a silent stall.
+                    if (activeForm.get() != null || activePermission.get() != null) {
                         silentPolls = 0
                     }
                     var sessionIdle = sseIdle.get()
@@ -1088,6 +1153,17 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                                         append(stripAnsiAndTrim(rawOut, 480))
                                     }
                                 }
+                                val mdObj = stateObj?.optJSONObject("metadata")
+                                val diffText = mdObj?.optString("diff")?.takeIf { it.isNotBlank() }
+                                    ?: mdObj?.optJSONArray("files")?.let { filesArr ->
+                                        buildString {
+                                            for (fIdx in 0 until filesArr.length()) {
+                                                val patch = filesArr.optJSONObject(fIdx)?.optString("patch")?.takeIf { it.isNotBlank() } ?: continue
+                                                if (isNotEmpty()) append('\n')
+                                                append(patch)
+                                            }
+                                        }.takeIf { it.isNotBlank() }
+                                    }
                                 val stepState = when (statusStr) {
                                     "error", "failed" -> TaskStepState.FAILED
                                     "completed" -> TaskStepState.COMPLETED
@@ -1099,10 +1175,11 @@ class OpenCodeAdapter(private val bridge: BridgeProcessManager? = null) : AgentA
                                     title = toolName.replaceFirstChar { it.uppercase() },
                                     detail = cleanDetail.ifBlank { if (stepState == TaskStepState.COMPLETED) "Done" else "Running..." },
                                     state = stepState,
+                                    diff = diffText?.take(4000),
                                 )
                                 allToolSteps.add(step)
                                 pendingSteps.add(step)
-                                val sig = "$stepState:${step.detail}"
+                                val sig = "$stepState:${step.detail}:${step.diff.orEmpty().length}"
                                 if (emittedSteps[stepId] != sig) {
                                     emittedSteps[stepId] = sig
                                     silentPolls = 0
@@ -1361,6 +1438,26 @@ class TunTunOrchestrator(
             val limit = data.optJSONObject("window")?.optInt("limit", 0) ?: 0
             total to limit
         }.getOrNull()
+    }
+
+    /** Replies to a waiting OpenCode permission prompt (decision: once | always | reject). */
+    suspend fun replyPermission(permission: PendingPermission, decision: String) = withContext(Dispatchers.IO) {
+        val b = bridge ?: error("OpenCode bridge is not available")
+        val payload = JSONObject().put("decision", decision)
+        val conn = (URL("${BridgeProcessManager.BASE_URL}/api/opencode/x/session/${permission.sessionId}/permission/${permission.permissionId}/reply").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 5000
+            readTimeout = 20000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            b.applyAuth(this)
+        }
+        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            val detail = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull()
+            error("OpenCode rejected permission reply (HTTP $code)${if (!detail.isNullOrBlank()) ": ${detail.take(240)}" else ""}")
+        }
     }
 
     /** Sends the user's answer for a waiting OpenCode question form back to the engine. */

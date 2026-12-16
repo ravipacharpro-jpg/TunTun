@@ -24,16 +24,6 @@ android {
         versionName = (System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.2.0") +
             " ($computedVersionCode)"
         ndk { abiFilters += listOf("arm64-v8a") }
-        val admobAppId = System.getenv("ADMOB_APP_ID")?.takeIf { it.isNotBlank() }
-            ?: "ca-app-pub-6688713685064102~1369516748"
-        val admobNativeUnitId = System.getenv("ADMOB_NATIVE_UNIT_ID")?.takeIf { it.isNotBlank() }
-            ?: "ca-app-pub-6688713685064102/2358612475"
-        val admobBannerUnitId = System.getenv("ADMOB_BANNER_UNIT_ID")?.takeIf { it.isNotBlank() }
-            ?: "ca-app-pub-6688713685064102/2987946671"
-        buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
-        buildConfigField("String", "ADMOB_NATIVE_UNIT_ID", "\"$admobNativeUnitId\"")
-        buildConfigField("String", "ADMOB_BANNER_UNIT_ID", "\"$admobBannerUnitId\"")
-        manifestPlaceholders["admobAppId"] = admobAppId
     }
 
     signingConfigs {
@@ -113,7 +103,6 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.play.services.ads)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
 }

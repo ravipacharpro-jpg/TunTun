@@ -96,7 +96,7 @@ private val CONTEXT_BLOCK_REGEX = Regex(
 private const val CONTEXT_TOKEN_PREFIX = "\u0000onecorectx"
 private val CONTEXT_TOKEN_REGEX = Regex("\u0000onecorectx(\\d+)\u0000")
 private val COMMAND_ATTR_REGEX = Regex("command=\"([^\"]*)\"")
-private val IMAGE_LINE_REGEX = Regex("^!\\[([^\\]]*)]\\(([^)\\s]+)\\)\\s*$")
+private val IMAGE_LINE_REGEX = Regex("^!\\[([^\\]]*)]\\((?:<([^>]+)>|([^)]+))\\)\\s*$")
 
 sealed interface MarkdownBlock {
     data class TextBlock(val text: String) : MarkdownBlock
@@ -161,7 +161,7 @@ fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
             out.add(
                 MarkdownBlock.ImageBlock(
                     caption = imageMatch.groupValues[1].trim(),
-                    path = imageMatch.groupValues[2].trim(),
+                    path = imageMatch.groupValues[2].ifBlank { imageMatch.groupValues[3] }.trim(),
                 )
             )
             continue
@@ -977,14 +977,30 @@ private fun HtmlAppCard(html: String) {
     }
 }
 
+/** Decodes an image file downsampled to [maxDim] px on its longest side to prevent OOM. */
+fun decodeSampledBitmap(path: String?, maxDim: Int = 1080): androidx.compose.ui.graphics.ImageBitmap? {
+    if (path.isNullOrBlank()) return null
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val w = bounds.outWidth
+        val h = bounds.outHeight
+        if (w <= 0 || h <= 0) return@runCatching null
+        var sample = 1
+        while (w / sample > maxDim || h / sample > maxDim) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
+    }.getOrNull()
+}
+
 /** Inline ![caption](/abs/path) image with a tap-to-copy path row. */
 @Composable
 private fun InlineImageCard(caption: String, path: String) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
-    val bitmap = remember(path) {
-        runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
-    }
+    val bitmap = remember(path) { decodeSampledBitmap(path) }
     Surface(
         shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
