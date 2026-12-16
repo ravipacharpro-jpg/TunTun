@@ -123,12 +123,17 @@ func (h *Handler) AgyPromptHandler(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		if err != nil && !strings.Contains(err.Error(), "cascade idle") && !strings.Contains(err.Error(), "timed out waiting for AGY Hub") {
-			writeJSON(w, http.StatusBadGateway, map[string]interface{}{
-				"success": false,
-				"error":   "AGY Hub: " + err.Error(),
-			})
-			return
+		// Only fail fast on explicit auth/CSRF errors; for execution/cascade errors,
+		// fall through to `agy --print` which handles model & agent routing natively.
+		if err != nil {
+			low := strings.ToLower(err.Error())
+			if strings.Contains(low, "unauthenticated") || strings.Contains(low, "csrf") {
+				writeJSON(w, http.StatusBadGateway, map[string]interface{}{
+					"success": false,
+					"error":   "AGY Hub: " + err.Error(),
+				})
+				return
+			}
 		}
 	}
 
