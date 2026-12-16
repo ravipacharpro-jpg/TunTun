@@ -62,11 +62,13 @@ func (j *installJob) snapshot() map[string]interface{} {
 
 func (m *Manager) install(ctx context.Context, j *installJob, update bool) error {
 	if m.termuxNative() {
-		if err := m.installTermuxPackage(ctx, j); err != nil {
-			return err
+		if err := m.installTermuxPackage(ctx, j); err == nil {
+			m.afterInstall(j)
+			return nil
+		} else {
+			j.logf("Termux package install failed (%v): falling back to GitHub release", err)
 		}
-		m.afterInstall(j)
-		return nil
+		return m.installRelease(ctx, j, update)
 	}
 	if update {
 		if bin, err := m.ResolveBinary(); err == nil {

@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1898,6 +1900,7 @@ private fun AiAgentsSection(
 
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AgentIntegrationCard(
     icon: ImageVector,
@@ -1958,16 +1961,16 @@ private fun AgentIntegrationCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (accounts.isNotEmpty() && onSwitchAccount != null) {
-                Row(
+            if (accounts.isNotEmpty() || onAddAccount != null) {
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    accounts.take(3).forEach { acct ->
+                    accounts.forEach { acct ->
                         val active = acct == activeAccount
                         Surface(
-                            onClick = { onSwitchAccount(acct) },
+                            onClick = { onSwitchAccount?.invoke(acct) },
                             shape = TunTunTokens.Radii.Pill,
                             color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),

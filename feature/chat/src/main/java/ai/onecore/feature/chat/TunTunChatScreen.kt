@@ -2775,7 +2775,8 @@ fun TunTunChatScreen(
             }
         }
         val pickerModels = if (activeCustomAgent != null) customModels else availableModels
-        val pickerIntegrations = if (activeCustomAgent == null) availableIntegrations else emptyList()
+        val pickerIntegrations = if (activeCustomAgent == null && !activeAgent.supportsLocalBridgeOAuth()) availableIntegrations else emptyList()
+        val pickerAgent = if (activeCustomAgent == null && activeAgent.supportsLocalBridgeOAuth()) activeAgent else null
         val pickerSelected = if (activeCustomAgent != null) {
             selectedModel?.takeIf { it.providerId == "custom:${activeCustomAgent?.id}" } ?: customModels.firstOrNull()
         } else {
@@ -2784,6 +2785,7 @@ fun TunTunChatScreen(
         ModelPickerSheet(
             models = pickerModels,
             integrations = pickerIntegrations,
+            accountAgent = pickerAgent,
             isLoading = if (activeCustomAgent == null) modelsLoading else false,
             selected = pickerSelected,
             reasoningLevel = reasoningLevel,
@@ -5002,6 +5004,7 @@ private fun ControlMenuPill(label: String, selected: Boolean, onClick: () -> Uni
 private fun ModelPickerSheet(
     models: List<ModelOption>,
     integrations: List<OpenCodeIntegration>,
+    accountAgent: AgentKind? = null,
     isLoading: Boolean,
     selected: ModelOption?,
     reasoningLevel: String,
@@ -5022,6 +5025,22 @@ private fun ModelPickerSheet(
     val sheetScope = rememberCoroutineScope()
 
     val pickerContext = LocalContext.current
+    var pickerAccounts by remember(accountAgent) { mutableStateOf<List<String>>(emptyList()) }
+    var pickerActiveAccount by remember(accountAgent) { mutableStateOf("") }
+    var pickerAccountStatus by remember(accountAgent) { mutableStateOf<String?>(null) }
+    var pickerAccountBusy by remember { mutableStateOf(false) }
+
+    suspend fun refreshPickerAccounts() {
+        if (accountAgent == null) return
+        val st = fetchBridgeAuthStatus(pickerContext, accountAgent)
+        pickerActiveAccount = st.accountEmail
+        if (st.accountEmail.isNotBlank()) saveBridgeAccount(pickerContext, accountAgent)
+        pickerAccounts = fetchBridgeAccounts(pickerContext, accountAgent)
+    }
+
+    LaunchedEffect(accountAgent) {
+        refreshPickerAccounts()
+    }
     val pickerPrefs = remember(pickerContext) {
         pickerContext.getSharedPreferences("onecore_ui", android.content.Context.MODE_PRIVATE)
     }
@@ -5261,7 +5280,12 @@ private fun ModelPickerSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf("Models (${models.size})", "Providers (${integrations.size})").forEachIndexed { idx, label ->
+                    val secondTabLabel = if (accountAgent != null) {
+                        "Accounts (${pickerAccounts.size})"
+                    } else {
+                        "Providers (${integrations.size})"
+                    }
+                    listOf("Models (${models.size})", secondTabLabel).forEachIndexed { idx, label ->
                         val active = activeTab == idx
                         Surface(
                             onClick = { activeTab = idx },
@@ -5284,7 +5308,15 @@ private fun ModelPickerSheet(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text(if (activeTab == 0) "Search models..." else "Search providers...") },
+                    placeholder = {
+                        Text(
+                            when {
+                                activeTab == 0 -> "Search models..."
+                                accountAgent != null -> "Search accounts..."
+                                else -> "Search providers..."
+                            }
+                        )
+                    },
                     singleLine = true,
                     shape = TunTunTokens.Radii.Input,
                     leadingIcon = {
@@ -5532,6 +5564,130 @@ private fun ModelPickerSheet(
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp),
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (accountAgent != null) {
+                val filteredAccounts = remember(pickerAccounts, searchQuery) {
+                    val q = searchQuery.trim().lowercase()
+                    if (q.isEmpty()) pickerAccounts else pickerAccounts.filter { it.lowercase().contains(q) }
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (pickerAccountStatus != null) {
+                        Text(
+                            text = pickerAccountStatus.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                if (!pickerAccountBusy) {
+                                    pickerAccountBusy = true
+                                    sheetScope.launch {
+                                        if (pickerActiveAccount.isNotBlank()) {
+                                            saveBridgeAccount(pickerContext, accountAgent)
+                                            clearBridgeAccount(pickerContext, accountAgent)
+                                        }
+                                        launchDirectBrowserSignIn(pickerContext, accountAgent) { pickerAccountStatus = it }
+                                        refreshPickerAccounts()
+                                        pickerAccountBusy = false
+                                    }
+                                }
+                            },
+                            enabled = !pickerAccountBusy,
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (pickerAccountBusy) "Working..." else "+ Add Account") }
+                        if (pickerActiveAccount.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (!pickerAccountBusy) {
+                                        pickerAccountBusy = true
+                                        sheetScope.launch {
+                                            clearBridgeAccount(pickerContext, accountAgent)
+                                            pickerAccountStatus = "Logged out"
+                                            refreshPickerAccounts()
+                                            pickerAccountBusy = false
+                                        }
+                                    }
+                                },
+                                enabled = !pickerAccountBusy,
+                            ) { Text("Logout") }
+                        }
+                    }
+                    if (filteredAccounts.isEmpty()) {
+                        Text(
+                            text = "No saved accounts yet. Tap + Add Account to sign in.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp, max = 340.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(filteredAccounts.size, key = { filteredAccounts[it] }) { idx ->
+                                val acct = filteredAccounts[idx]
+                                val isCurrent = acct.equals(pickerActiveAccount, ignoreCase = true)
+                                Surface(
+                                    onClick = {
+                                        if (!isCurrent && !pickerAccountBusy) {
+                                            pickerAccountBusy = true
+                                            sheetScope.launch {
+                                                val ok = switchBridgeAccount(pickerContext, accountAgent, acct)
+                                                pickerAccountStatus = if (ok) "Switched to $acct" else "Could not switch to $acct"
+                                                refreshPickerAccounts()
+                                                pickerAccountBusy = false
+                                            }
+                                        }
+                                    },
+                                    shape = TunTunTokens.Radii.Card,
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                                    border = if (isCurrent) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(acct, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                            if (isCurrent) {
+                                                Text("Active account", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (!pickerAccountBusy) {
+                                                    pickerAccountBusy = true
+                                                    sheetScope.launch {
+                                                        deleteBridgeAccount(pickerContext, accountAgent, acct)
+                                                        if (isCurrent) clearBridgeAccount(pickerContext, accountAgent)
+                                                        pickerAccountStatus = "Removed $acct"
+                                                        refreshPickerAccounts()
+                                                        pickerAccountBusy = false
+                                                    }
+                                                }
+                                            },
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Remove $acct", modifier = Modifier.size(16.dp))
                                         }
                                     }
                                 }

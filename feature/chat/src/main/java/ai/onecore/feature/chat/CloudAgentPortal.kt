@@ -323,6 +323,7 @@ internal suspend fun installBridgeCli(
         val jobObj = jobResp?.optJSONObject("job")
         val running = jobObj?.optBoolean("running", false) == true
         val output = jobObj?.optString("output", "").orEmpty()
+            .ifBlank { jobObj?.optString("log", "").orEmpty() }
         val lastLines = output.lines().filter { it.isNotBlank() }.takeLast(3).joinToString("\n")
         val parsedPct = Regex("""(\d{1,3})%""").findAll(output).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
         pct = if (parsedPct != null && parsedPct in 1..99) {
@@ -339,7 +340,11 @@ internal suspend fun installBridgeCli(
                 onProgress(1f, "${kind.displayName} CLI installed!")
                 return@withContext true
             }
-            val exitCode = if (jobObj?.has("exitCode") == true) jobObj.optInt("exitCode", 1) else 1
+            val exitCode = when {
+                jobObj?.has("exitCode") == true -> jobObj.optInt("exitCode", 1)
+                jobObj?.has("exit_code") == true -> jobObj.optInt("exit_code", 1)
+                else -> 1
+            }
             if (exitCode != 0) {
                 onProgress(0f, lastLines.ifBlank { "Install exited with code $exitCode" })
                 return@withContext false
