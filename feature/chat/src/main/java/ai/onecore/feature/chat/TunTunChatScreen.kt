@@ -860,6 +860,50 @@ fun TunTunChatScreen(
         }
     }
 
+    DisposableEffect(tts) {
+        onDispose {
+            runCatching { tts.stop(); tts.shutdown() }
+        }
+    }
+
+    fun toggleSpeak(messageId: String, rawText: String, previewVoiceName: String? = null) {
+        if (previewVoiceName == null && speakingMessageId == messageId) {
+            tts.stop()
+            speakingMessageId = null
+            return
+        }
+        if (!ttsReady) return
+        val clean = rawText
+            .replace(Regex("```[\\s\\S]*?```"), " code snippet ")
+            .replace("`", "")
+            .replace("**", "")
+            .replace("#", "")
+            .trim()
+        if (clean.isBlank()) return
+        speakingMessageId = messageId
+
+        val targetName = previewVoiceName ?: selectedVoiceName
+        val allVoices = runCatching { tts.voices?.toList().orEmpty() }.getOrDefault(emptyList())
+        val exactVoice = targetName.takeIf { it.isNotBlank() }?.let { n -> allVoices.firstOrNull { it.name == n } }
+        if (exactVoice != null) {
+            runCatching {
+                tts.language = exactVoice.locale
+                tts.voice = exactVoice
+            }
+        } else {
+            val hasHindi = Regex("[\\u0900-\\u097F]").containsMatchIn(clean)
+            val fallbackLocale = if (hasHindi) java.util.Locale("hi", "IN") else java.util.Locale("en", "IN")
+            runCatching { tts.language = fallbackLocale }
+            val fallbackName = if (hasHindi) hiInVoices.firstOrNull() else enInVoices.firstOrNull()
+            fallbackName?.let { fn -> allVoices.firstOrNull { it.name == fn } }?.let { fv ->
+                runCatching { tts.voice = fv }
+            }
+        }
+        tts.setSpeechRate(speechRate)
+        tts.setPitch(1.0f)
+        tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, messageId)
+    }
+
     // Auto-speak Antigravity replies and re-arm mic during an active Antigravity Voice Call.
     var prevAgyRunning by remember { mutableStateOf(false) }
     val agyTab = getOrCreateTab(AgentKind.ANTIGRAVITY, null)
@@ -905,50 +949,6 @@ fun TunTunChatScreen(
             runCatching { tts.stop() }
             speakingMessageId = null
         }
-    }
-
-    DisposableEffect(tts) {
-        onDispose {
-            runCatching { tts.stop(); tts.shutdown() }
-        }
-    }
-
-    fun toggleSpeak(messageId: String, rawText: String, previewVoiceName: String? = null) {
-        if (previewVoiceName == null && speakingMessageId == messageId) {
-            tts.stop()
-            speakingMessageId = null
-            return
-        }
-        if (!ttsReady) return
-        val clean = rawText
-            .replace(Regex("```[\\s\\S]*?```"), " code snippet ")
-            .replace("`", "")
-            .replace("**", "")
-            .replace("#", "")
-            .trim()
-        if (clean.isBlank()) return
-        speakingMessageId = messageId
-
-        val targetName = previewVoiceName ?: selectedVoiceName
-        val allVoices = runCatching { tts.voices?.toList().orEmpty() }.getOrDefault(emptyList())
-        val exactVoice = targetName.takeIf { it.isNotBlank() }?.let { n -> allVoices.firstOrNull { it.name == n } }
-        if (exactVoice != null) {
-            runCatching {
-                tts.language = exactVoice.locale
-                tts.voice = exactVoice
-            }
-        } else {
-            val hasHindi = Regex("[\\u0900-\\u097F]").containsMatchIn(clean)
-            val fallbackLocale = if (hasHindi) java.util.Locale("hi", "IN") else java.util.Locale("en", "IN")
-            runCatching { tts.language = fallbackLocale }
-            val fallbackName = if (hasHindi) hiInVoices.firstOrNull() else enInVoices.firstOrNull()
-            fallbackName?.let { fn -> allVoices.firstOrNull { it.name == fn } }?.let { fv ->
-                runCatching { tts.voice = fv }
-            }
-        }
-        tts.setSpeechRate(speechRate)
-        tts.setPitch(1.0f)
-        tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, messageId)
     }
 
     fun loadModels(forAgent: AgentKind = activeAgent, forCustom: CustomAgentProfile? = activeCustomAgent) {
@@ -2256,7 +2256,7 @@ fun TunTunChatScreen(
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     Icon(
-                                        Icons.Rounded.GraphicEq,
+                                        Icons.Rounded.Mic,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp),
@@ -3450,7 +3450,7 @@ private fun TunTunTopBar(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
+                                imageVector = Icons.Rounded.Mic,
                                 contentDescription = "Antigravity Voice Call",
                                 tint = if (agyVoiceCallActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(16.dp),
