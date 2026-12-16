@@ -68,6 +68,10 @@ private val VENICE_HEADLESS_JS = """
     'Sign up',
     'Upgrade to Pro',
     'Venice Pro',
+    'Get Pro Access',
+    'Ask anything privately...',
+    '25% off',
+    'Use Classic Chat',
     'Terms of Service',
     'Privacy Policy'
   ];
@@ -76,7 +80,6 @@ private val VENICE_HEADLESS_JS = """
     if (!el || el.nodeType !== 1) return false;
     var tag = el.tagName.toUpperCase();
     if (tag === 'FORM' || tag === 'FOOTER' || tag === 'NAV' || tag === 'HEADER' || tag === 'ASIDE') return true;
-    if (el.querySelector && (el.querySelector('textarea') || el.querySelector('[contenteditable="true"]'))) return true;
     var role = (el.getAttribute && el.getAttribute('role') || '').toLowerCase();
     if (role === 'dialog' || role === 'navigation' || role === 'banner') return true;
     return false;
@@ -130,6 +133,8 @@ private val VENICE_HEADLESS_JS = """
       var line = lines[i];
       var t = line.trim();
       if (/^\d+:\d+\s*\/\s*\d+:\d+$/.test(t)) continue;
+      if (/^Worked for\s+/i.test(t)) continue;
+      if (/^Thinking\.\.\.$/i.test(t)) continue;
       if (NOISE_TEXTS.some(function(n) { return t === n; })) continue;
       cleaned.push(line);
     }
@@ -219,10 +224,17 @@ private val VENICE_HEADLESS_JS = """
   function checkReply() {
     hidePopupsAndAds();
     if (!window.__tuntunWaitingReply) return;
+    var bodyTxt = (document.body && document.body.innerText || '').trim();
+    if (bodyTxt.indexOf('Daily limit reached') !== -1) {
+      window.__tuntunWaitingReply = false;
+      if (window.TunTunVenice) {
+        window.TunTunVenice.onError('Venice daily guest limit reached. Change IP & tap Reset, or try again tomorrow.');
+      }
+      return;
+    }
     var md = extractLatestReply();
     if (!md && Date.now() - lastDbgAt > 2000) {
       lastDbgAt = Date.now();
-      var bodyTxt = (document.body && document.body.innerText || '').trim();
       if (window.TunTunVenice && window.TunTunVenice.onDebug) {
         window.TunTunVenice.onDebug('url=' + location.href + ' bodyLen=' + bodyTxt.length + ' sample=' + bodyTxt.slice(0, 180));
       }
@@ -425,8 +437,10 @@ internal class VeniceBridgeController {
         toolPreambleSent = false
         isPageReady = false
         hasInputBox = false
+        pendingPromptPayload = null
         val wv = webView
         wv?.post {
+            wv.loadUrl("about:blank")
             CookieManager.getInstance().removeAllCookies {
                 CookieManager.getInstance().flush()
                 WebStorage.getInstance().deleteAllData()
