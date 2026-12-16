@@ -4052,7 +4052,8 @@ private fun AgentStepCard(step: AgentStep, isLive: Boolean = false) {
                     modifier = Modifier.size(16.dp),
                 )
             }
-            if (expanded && (step.detail.isNotBlank() || !step.diff.isNullOrBlank())) {
+            val diffText = step.diff
+            if (expanded && (step.detail.isNotBlank() || !diffText.isNullOrBlank())) {
                 if (step.detail.isNotBlank()) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -4073,7 +4074,7 @@ private fun AgentStepCard(step: AgentStep, isLive: Boolean = false) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (!step.diff.isNullOrBlank()) {
+                if (!diffText.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -4082,7 +4083,7 @@ private fun AgentStepCard(step: AgentStep, isLive: Boolean = false) {
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(8.dp)) {
-                            step.diff.lines().take(24).forEach { line ->
+                            diffText.lines().take(24).forEach { line ->
                                 val lineColor = when {
                                     line.startsWith("+") && !line.startsWith("+++") -> Color(0xFF2E7D32)
                                     line.startsWith("-") && !line.startsWith("---") -> Color(0xFFC62828)
