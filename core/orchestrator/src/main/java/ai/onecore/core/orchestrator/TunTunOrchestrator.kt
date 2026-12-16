@@ -29,7 +29,7 @@ enum class AgentKind(val id: String, val displayName: String, val subtitle: Stri
     OPENCODE("opencode", "OpenCode", "Multi-provider coding agent"),
     CODEX("codex", "Codex", "OpenAI Codex App-Server agent"),
     ANTIGRAVITY("antigravity", "Antigravity", "Google AGY Hub coding agent"),
-    NOTRACK("notrack", "NoTrack", "No-login WebView + Terminal"),
+    VENICE("venice", "Venice", "Venice Agent WebView + Terminal"),
     CUSTOM("custom", "Custom Agent", "Dynamic provisioned agent"),
 }
 

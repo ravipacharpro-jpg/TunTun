@@ -481,10 +481,10 @@ fun TunTunChatScreen(
     var pendingVoiceSend by remember { mutableStateOf(false) }
     val tabStates = remember { androidx.compose.runtime.mutableStateMapOf<String, AgentTabState>() }
     val bridgeAuthCache = remember { androidx.compose.runtime.mutableStateMapOf<AgentKind, BridgeAuthStatus>() }
-    val noTrackController = remember { NoTrackBridgeController() }
-    var noTrackMounted by remember { mutableStateOf(false) }
-    var noTrackAlwaysOn by remember { mutableStateOf(uiPrefs.getBoolean(PREF_NOTRACK_ALWAYS_ON, false)) }
-    var noTrackPendingCmd by remember { mutableStateOf<String?>(null) }
+    val veniceController = remember { VeniceBridgeController() }
+    var veniceMounted by remember { mutableStateOf(false) }
+    var veniceAlwaysOn by remember { mutableStateOf(uiPrefs.getBoolean(PREF_VENICE_ALWAYS_ON, false)) }
+    var venicePendingCmd by remember { mutableStateOf<String?>(null) }
 
     fun tabKeyFor(kind: AgentKind, custom: CustomAgentProfile?): String =
         custom?.id?.let { "custom:$it" } ?: kind.id
@@ -494,7 +494,7 @@ fun TunTunChatScreen(
             val m = custom.defaultModel.ifBlank { custom.models.firstOrNull().orEmpty() }
             return if (m.isNotBlank()) ModelOption("custom:${custom.id}", m, m, isFree = true, supportsReasoning = false) else null
         }
-        if (kind == AgentKind.NOTRACK) return null
+        if (kind == AgentKind.VENICE) return null
         val suffix = if (kind == AgentKind.OPENCODE) "" else "_${kind.id}"
         val savedPid = uiPrefs.getString("sel_model_provider$suffix", null) ?: return null
         if (savedPid.startsWith("custom:")) return null
@@ -899,9 +899,9 @@ fun TunTunChatScreen(
                 forAgent == AgentKind.ANTIGRAVITY -> {
                     targetTab.availableModels = fetchAgyModels(context)
                 }
-                forAgent == AgentKind.NOTRACK -> {
+                forAgent == AgentKind.VENICE -> {
                     targetTab.availableModels = listOf(
-                        ModelOption("notrack", "notrack-web", "NoTrack Web (No Login)", isFree = true, supportsReasoning = false),
+                        ModelOption("venice", "venice-agent", "Venice Agent (No Login)", isFree = true, supportsReasoning = false),
                     )
                 }
                 else -> {
@@ -1012,79 +1012,79 @@ fun TunTunChatScreen(
         }
     }
 
-    fun runNoTrackCommandAndContinue(cmd: String) {
-        val ntTab = getOrCreateTab(AgentKind.NOTRACK, null)
+    fun runVeniceCommandAndContinue(cmd: String) {
+        val vTab = getOrCreateTab(AgentKind.VENICE, null)
         val step = AgentStep(title = cmd.lines().firstOrNull()?.take(72) ?: cmd, detail = "Running in TunTun terminal...", state = TaskStepState.RUNNING)
-        ntTab.liveSteps.add(step)
-        ntTab.isRunning = true
+        vTab.liveSteps.add(step)
+        vTab.isRunning = true
         scope.launch {
             val resultText = withContext(Dispatchers.IO) {
-                runNoTrackTerminalCommand(context, bridge, vault, cmd)
+                runVeniceTerminalCommand(context, bridge, vault, cmd)
             }
-            val idx = ntTab.liveSteps.indexOfFirst { it.id == step.id }
+            val idx = vTab.liveSteps.indexOfFirst { it.id == step.id }
             val doneStep = step.copy(
                 state = TaskStepState.COMPLETED,
                 detail = "$ $cmd\n\n$resultText",
             )
-            if (idx >= 0) ntTab.liveSteps[idx] = doneStep else ntTab.liveSteps.add(doneStep)
-            resolvedHistoryRepo.saveSession(ntTab.currentSessionId, AgentKind.NOTRACK, ntTab.messages.toList())
-            noTrackController.sendPrompt("[Terminal Output]\n```text\n$resultText\n```", includeToolPreamble = false)
+            if (idx >= 0) vTab.liveSteps[idx] = doneStep else vTab.liveSteps.add(doneStep)
+            resolvedHistoryRepo.saveSession(vTab.currentSessionId, AgentKind.VENICE, vTab.messages.toList())
+            veniceController.sendPrompt("[Terminal Output]\n```text\n$resultText\n```", includeToolPreamble = false)
         }
     }
 
-    LaunchedEffect(noTrackController) {
-        noTrackController.onDeltaCallback = { delta ->
-            val ntTab = getOrCreateTab(AgentKind.NOTRACK, null)
+    LaunchedEffect(veniceController) {
+        veniceController.onDeltaCallback = { delta ->
+            val vTab = getOrCreateTab(AgentKind.VENICE, null)
             val incoming = delta.trim()
-            val current = ntTab.streamingText.trim()
+            val current = vTab.streamingText.trim()
             if (incoming.isNotBlank() && (current.isBlank() || incoming.startsWith(current) || incoming.length >= current.length)) {
-                ntTab.streamingText = incoming
+                vTab.streamingText = incoming
             }
         }
-        noTrackController.onCompleteCallback = { finalText ->
-            val ntTab = getOrCreateTab(AgentKind.NOTRACK, null)
+        veniceController.onCompleteCallback = { finalText ->
+            val vTab = getOrCreateTab(AgentKind.VENICE, null)
             val cleanFinal = finalText.trim()
             if (cleanFinal.isNotBlank()) {
-                val trackedSteps = ntTab.liveSteps.toList()
-                ntTab.liveSteps.clear()
-                ntTab.streamingText = ""
-                ntTab.displayedStreamText = ""
-                val alreadyAdded = ntTab.messages.lastOrNull()?.let { !it.isUser && it.text.trim() == cleanFinal } == true
+                val trackedSteps = vTab.liveSteps.toList()
+                vTab.liveSteps.clear()
+                vTab.streamingText = ""
+                vTab.displayedStreamText = ""
+                val alreadyAdded = vTab.messages.lastOrNull()?.let { !it.isUser && it.text.trim() == cleanFinal } == true
                 if (!alreadyAdded) {
-                    ntTab.messages.add(
+                    vTab.messages.add(
                         ChatMessage(
                             isUser = false,
-                            agent = AgentKind.NOTRACK,
+                            agent = AgentKind.VENICE,
                             text = cleanFinal,
                             steps = trackedSteps,
                         )
                     )
                 }
-                ntTab.isRunning = false
+                vTab.isRunning = false
                 scope.launch {
-                    resolvedHistoryRepo.saveSession(ntTab.currentSessionId, AgentKind.NOTRACK, ntTab.messages.toList())
+                    resolvedHistoryRepo.saveSession(vTab.currentSessionId, AgentKind.VENICE, vTab.messages.toList())
                 }
                 extractShellCommandFromReply(cleanFinal)?.let { cmd ->
-                    if (noTrackAlwaysOn) {
-                        runNoTrackCommandAndContinue(cmd)
+                    if (veniceAlwaysOn) {
+                        runVeniceCommandAndContinue(cmd)
                     } else {
-                        noTrackPendingCmd = cmd
+                        venicePendingCmd = cmd
                     }
                 }
             }
         }
-        noTrackController.onErrorCallback = { errMsg ->
-            val ntTab = getOrCreateTab(AgentKind.NOTRACK, null)
-            ntTab.isRunning = false
-            ntTab.streamingText = ""
-            ntTab.displayedStreamText = ""
-            ntTab.runError = errMsg
+        veniceController.onErrorCallback = { errMsg ->
+            val vTab = getOrCreateTab(AgentKind.VENICE, null)
+            vTab.isRunning = false
+            vTab.streamingText = ""
+            vTab.displayedStreamText = ""
+            vTab.runError = errMsg
         }
     }
 
     LaunchedEffect(activeAgent, activeCustomAgent) {
-        if (activeAgent == AgentKind.NOTRACK && activeCustomAgent == null) {
-            noTrackMounted = true
+        if (activeAgent == AgentKind.VENICE && activeCustomAgent == null) {
+            veniceMounted = true
         }
     }
 
@@ -1110,9 +1110,9 @@ fun TunTunChatScreen(
         targetTab.retryPrompt = null
         targetTab.imageGenProgress = null
         targetTab.currentSessionId = resolvedHistoryRepo.newSessionId()
-        if (activeAgent == AgentKind.NOTRACK && activeCustomAgent == null) {
-            noTrackPendingCmd = null
-            noTrackController.resetSession()
+        if (activeAgent == AgentKind.VENICE && activeCustomAgent == null) {
+            venicePendingCmd = null
+            veniceController.resetSession()
         }
     }
 
@@ -1157,8 +1157,8 @@ fun TunTunChatScreen(
         targetTab.queuedPrompts.clear()
         targetTab.activeRunJob?.cancel()
         targetTab.activeRunJob = null
-        if (targetAgent == AgentKind.NOTRACK) {
-            noTrackController.stopGeneration()
+        if (targetAgent == AgentKind.VENICE) {
+            veniceController.stopGeneration()
         } else {
             orchestrator.abortSession(targetTab.activeRemoteSessionId)
         }
@@ -1289,9 +1289,9 @@ fun TunTunChatScreen(
                 } else {
                     promptToAgent
                 }
-                if (runAgent == AgentKind.NOTRACK && runCustomAgent == null) {
-                    noTrackMounted = true
-                    noTrackController.sendPrompt(effectivePrompt)
+                if (runAgent == AgentKind.VENICE && runCustomAgent == null) {
+                    veniceMounted = true
+                    veniceController.sendPrompt(effectivePrompt)
                     return@launch
                 }
                 val activeFlow = if (runCustomAgent != null) {
@@ -1431,7 +1431,7 @@ fun TunTunChatScreen(
                 }
             } finally {
                 TunTunAgentService.start(context, "OpenCode Workspace active")
-                if (runAgent != AgentKind.NOTRACK) {
+                if (runAgent != AgentKind.VENICE) {
                     runTab.liveSteps.clear()
                     runTab.liveSegments.clear()
                     runTab.isRunning = false
@@ -2172,7 +2172,7 @@ fun TunTunChatScreen(
                     }
                 }
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    if (activeAgent == AgentKind.NOTRACK && activeCustomAgent == null) {
+                    if (activeAgent == AgentKind.VENICE && activeCustomAgent == null) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -2186,15 +2186,15 @@ fun TunTunChatScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = if (noTrackAlwaysOn) "Terminal Auto-Run: Always On" else "Terminal: Ask Permission",
+                                        text = if (veniceAlwaysOn) "Terminal Auto-Run: Always On" else "Terminal: Ask Permission",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
                                         text = when {
-                                            noTrackController.hasInputBox -> "NoTrack ready (no login, ads blocked)"
-                                            noTrackController.isPageReady -> "Tap Web if 18+/check needed"
-                                            else -> "Connecting NoTrack..."
+                                            veniceController.hasInputBox -> "Venice Agent ready (no login)"
+                                            veniceController.isPageReady -> "Tap Web if gate/check needed"
+                                            else -> "Connecting Venice Agent..."
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2202,16 +2202,16 @@ fun TunTunChatScreen(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     TextButton(
-                                        onClick = { noTrackController.showRawWeb = !noTrackController.showRawWeb },
+                                        onClick = { veniceController.showRawWeb = !veniceController.showRawWeb },
                                     ) {
-                                        Text(if (noTrackController.showRawWeb) "Hide" else "Web", style = MaterialTheme.typography.labelSmall)
+                                        Text(if (veniceController.showRawWeb) "Hide" else "Web", style = MaterialTheme.typography.labelSmall)
                                     }
                                     Text("Always", style = MaterialTheme.typography.labelSmall)
                                     androidx.compose.material3.Switch(
-                                        checked = noTrackAlwaysOn,
+                                        checked = veniceAlwaysOn,
                                         onCheckedChange = { checked ->
-                                            noTrackAlwaysOn = checked
-                                            uiPrefs.edit().putBoolean(PREF_NOTRACK_ALWAYS_ON, checked).apply()
+                                            veniceAlwaysOn = checked
+                                            uiPrefs.edit().putBoolean(PREF_VENICE_ALWAYS_ON, checked).apply()
                                         },
                                     )
                                 }
@@ -2284,8 +2284,8 @@ fun TunTunChatScreen(
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                if (noTrackMounted) {
-                    NoTrackHeadlessHost(noTrackController)
+                if (veniceMounted) {
+                    VeniceHeadlessHost(veniceController)
                 }
                 if (messages.isEmpty()) {
                     val linuxState = moduleInfos.firstOrNull { it.module == ManagedModuleId.LINUX_ENV }?.state
@@ -3091,14 +3091,14 @@ fun TunTunChatScreen(
         )
     }
 
-    noTrackPendingCmd?.let { cmd ->
+    venicePendingCmd?.let { cmd ->
         AlertDialog(
-            onDismissRequest = { noTrackPendingCmd = null },
-            title = { Text("Allow NoTrack to run command?") },
+            onDismissRequest = { venicePendingCmd = null },
+            title = { Text("Allow Venice to run command?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "NoTrack wants to run this command in TunTun terminal:",
+                        text = "Venice wants to run this command in TunTun terminal:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -3120,19 +3120,19 @@ fun TunTunChatScreen(
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = {
-                        noTrackAlwaysOn = true
-                        uiPrefs.edit().putBoolean(PREF_NOTRACK_ALWAYS_ON, true).apply()
-                        noTrackPendingCmd = null
-                        runNoTrackCommandAndContinue(cmd)
+                        veniceAlwaysOn = true
+                        uiPrefs.edit().putBoolean(PREF_VENICE_ALWAYS_ON, true).apply()
+                        venicePendingCmd = null
+                        runVeniceCommandAndContinue(cmd)
                     }) { Text("Always On") }
                     Button(onClick = {
-                        noTrackPendingCmd = null
-                        runNoTrackCommandAndContinue(cmd)
+                        venicePendingCmd = null
+                        runVeniceCommandAndContinue(cmd)
                     }) { Text("Allow once") }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { noTrackPendingCmd = null }) { Text("Deny") }
+                TextButton(onClick = { venicePendingCmd = null }) { Text("Deny") }
             },
         )
     }
@@ -3218,8 +3218,8 @@ private fun TunTunTopBar(
                                 text = if (activeCustomAgent != null) {
                                     selectedModel?.takeIf { it.providerId == "custom:${activeCustomAgent.id}" }?.displayName
                                         ?: activeCustomAgent.defaultModel.ifBlank { activeCustomAgent.displayName }
-                                } else if (activeAgent == AgentKind.NOTRACK) {
-                                    "NoTrack Web (No Login)"
+                                } else if (activeAgent == AgentKind.VENICE) {
+                                    "Venice Agent (No Login)"
                                 } else if (activeAgent.supportsLocalBridgeOAuth()) {
                                     selectedModel?.takeIf { it.providerId == activeAgent.id }?.displayName
                                         ?: "${activeAgent.displayName} (Default)"
@@ -3339,7 +3339,7 @@ private fun TunTunTopBar(
                         .padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.ANTIGRAVITY, AgentKind.NOTRACK).forEach { kind ->
+                    listOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.ANTIGRAVITY, AgentKind.VENICE).forEach { kind ->
                         val selected = activeAgent == kind
                         Surface(
                             onClick = { onSelectAgent(kind) },

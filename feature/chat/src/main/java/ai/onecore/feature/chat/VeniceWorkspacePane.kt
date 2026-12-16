@@ -34,61 +34,58 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-internal const val NOTRACK_CHAT_URL = "https://notrack.ai/chat"
-internal const val PREF_NOTRACK_ALWAYS_ON = "notrack_terminal_always_on"
-private const val TAG_NOTRACK = "TunTunNoTrack"
+internal const val VENICE_AGENT_URL = "https://venice.ai/chat/agent"
+internal const val PREF_VENICE_ALWAYS_ON = "venice_terminal_always_on"
+private const val TAG_VENICE = "TunTunVenice"
 
-internal const val NOTRACK_TOOL_PREAMBLE =
+internal const val VENICE_TOOL_PREAMBLE =
     "[System: You are connected to the user's Android/Linux terminal in TunTun (bash, adb, gh, git, python). " +
         "When you need to run a shell command, reply with a fenced bash code block containing only the exact command and wait for the terminal output. " +
         "Keep answers concise and direct.]\n\n"
 
-private val BLOCKED_AD_DOMAINS = listOf(
-    "statinside.com",
-    "cloudflareinsights.com",
+private val VENICE_BLOCKED_DOMAINS = listOf(
     "googlesyndication.com",
     "doubleclick.net",
     "google-analytics.com",
     "googletagmanager.com",
 )
 
-private val NOTRACK_HEADLESS_JS = """
+private val VENICE_HEADLESS_JS = """
 (function() {
-  if (window.__tuntunHeadlessHooked) return;
-  window.__tuntunHeadlessHooked = true;
+  if (window.__tuntunVeniceHooked) return;
+  window.__tuntunVeniceHooked = true;
   window.__tuntunWaitingReply = false;
   window.__tuntunLastDelta = '';
   window.__tuntunPromptAnchor = '';
+  window.__tuntunFullPrompt = '';
   window.__tuntunPrevAssistantCount = 0;
 
   var NOISE_TEXTS = [
-    'Just erased. That\'s what Free costs you.',
-    'The start of this conversation is gone right now',
-    'Plus $14 / month',
-    'Pro $49 / month',
-    'See the plans',
-    'Open notrack.ai in one tap',
-    'A shortcut on your home screen',
-    'Press Enter to send',
-    'Shift+Enter for newline'
+    'Sign in',
+    'Sign up',
+    'Upgrade to Pro',
+    'Venice Pro',
+    'Terms of Service',
+    'Privacy Policy'
   ];
 
   function isNoiseElement(el) {
     if (!el || el.nodeType !== 1) return false;
     var tag = el.tagName.toUpperCase();
     if (tag === 'FORM' || tag === 'FOOTER' || tag === 'NAV' || tag === 'HEADER' || tag === 'ASIDE') return true;
-    if (el.querySelector && el.querySelector('textarea')) return true;
+    if (el.querySelector && (el.querySelector('textarea') || el.querySelector('[contenteditable="true"]'))) return true;
     var cls = (el.className || '').toString().toLowerCase();
-    if (/(banner|promo|upgrade|pricing|upsell|subscribe|shortcut|composer|toolbar|sidebar|menu|footer|modal|dialog)/.test(cls)) return true;
-    var txt = (el.innerText || '').trim();
-    if (txt.length < 400 && NOISE_TEXTS.some(function(n) { return txt.indexOf(n) !== -1; })) return true;
+    if (/(banner|promo|upgrade|pricing|upsell|subscribe|composer|toolbar|sidebar|menu|footer|modal|dialog)/.test(cls)) return true;
     return false;
   }
 
   function hidePopupsAndAds() {
-    document.querySelectorAll('[role="dialog"], .modal, [class*="banner"], [class*="promo"], [class*="upgrade"], [class*="pricing"], [class*="upsell"], [class*="subscribe"]').forEach(function(el) {
+    document.querySelectorAll('[role="dialog"], .modal, [class*="banner"], [class*="promo"], [class*="upgrade"], [class*="pricing"], [class*="upsell"]').forEach(function(el) {
       if (!el.querySelector || !el.querySelector('textarea')) {
-        el.style.display = 'none';
+        var txt = (el.innerText || '').trim();
+        if (txt.indexOf('Pro') !== -1 || txt.indexOf('Sign') !== -1 || txt.indexOf('Upgrade') !== -1) {
+          el.style.display = 'none';
+        }
       }
     });
   }
@@ -129,27 +126,28 @@ private val NOTRACK_HEADLESS_JS = """
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
       var t = line.trim();
-      if (t === 'N' || t === 'NoTrack' || t === '0:00 / 0:00') continue;
       if (/^\d+:\d+\s*\/\s*\d+:\d+$/.test(t)) continue;
-      if (NOISE_TEXTS.some(function(n) { return t.indexOf(n) !== -1; })) continue;
-      if (t === 'Style' || t === 'Normal' || t === 'Shorter' || t === 'Detailed' || t === 'Creative' || t === 'AI model') continue;
+      if (NOISE_TEXTS.some(function(n) { return t === n; })) continue;
       cleaned.push(line);
     }
     return cleaned.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
-  function isPlaceholderReply(t) {
-    var s = (t || '').trim().toLowerCase();
-    return s === '' || s === '...' || s === 'thinking' || s === 'thinking...' || s === 'generating...' || s === 'typing...';
+  function isPlaceholderOrPrompt(t) {
+    var s = (t || '').trim();
+    var low = s.toLowerCase();
+    if (low === '' || low === '...' || low === 'thinking' || low === 'thinking...' || low === 'generating...' || low === 'typing...') return true;
+    if (window.__tuntunFullPrompt && (s === window.__tuntunFullPrompt || window.__tuntunFullPrompt.indexOf(s) !== -1)) return true;
+    if (s.indexOf('[System: You are connected to the user') !== -1) return true;
+    if (s.indexOf('[Terminal Output]') === 0) return true;
+    return false;
   }
 
   function getAssistantElements() {
-    var list = Array.from(document.querySelectorAll(
-      '[data-role="assistant"], [data-message-author-role="assistant"], .assistant-message, .message.assistant'
-    )).filter(function(el) { return !isNoiseElement(el); });
+    var selectors = '[data-role="assistant"], [data-message-author-role="assistant"], [data-testid*="assistant"], .assistant-message, .message.assistant';
+    var list = Array.from(document.querySelectorAll(selectors)).filter(function(el) { return !isNoiseElement(el); });
     if (list.length > 0) return list;
 
-    // Fallback: locate the user prompt bubble by anchor text and take subsequent sibling message blocks
     if (window.__tuntunPromptAnchor) {
       var all = Array.from(document.querySelectorAll('main div, main article, body div, body article'));
       var promptEl = null;
@@ -181,11 +179,11 @@ private val NOTRACK_HEADLESS_JS = """
     if (els.length > window.__tuntunPrevAssistantCount) {
       var last = els[els.length - 1];
       var md = cleanReplyText(nodeToMarkdown(last));
-      if (!isPlaceholderReply(md)) return md;
+      if (!isPlaceholderOrPrompt(md)) return md;
     } else if (els.length > 0 && window.__tuntunPrevAssistantCount === 0) {
       var last0 = els[els.length - 1];
       var md0 = cleanReplyText(nodeToMarkdown(last0));
-      if (!isPlaceholderReply(md0)) return md0;
+      if (!isPlaceholderOrPrompt(md0)) return md0;
     }
     return '';
   }
@@ -207,8 +205,8 @@ private val NOTRACK_HEADLESS_JS = """
     if (md.length >= window.__tuntunLastDelta.length || md.startsWith(window.__tuntunLastDelta)) {
       if (md !== window.__tuntunLastDelta) {
         window.__tuntunLastDelta = md;
-        if (window.TunTunNoTrack) {
-          window.TunTunNoTrack.onDelta(md);
+        if (window.TunTunVenice) {
+          window.TunTunVenice.onDelta(md);
         }
       }
     }
@@ -221,10 +219,10 @@ private val NOTRACK_HEADLESS_JS = """
       }
       var latest = extractLatestReply();
       var finalMd = (latest && latest.length >= window.__tuntunLastDelta.length) ? latest : window.__tuntunLastDelta;
-      if (finalMd && !isPlaceholderReply(finalMd)) {
+      if (finalMd && !isPlaceholderOrPrompt(finalMd)) {
         window.__tuntunWaitingReply = false;
-        if (window.TunTunNoTrack) {
-          window.TunTunNoTrack.onComplete(finalMd);
+        if (window.TunTunVenice) {
+          window.TunTunVenice.onComplete(finalMd);
         }
       }
     }, 1800);
@@ -232,16 +230,23 @@ private val NOTRACK_HEADLESS_JS = """
 
   var observer = new MutationObserver(function() {
     checkReply();
+    if (window.TunTunVenice) {
+      var hasBox = !!(document.querySelector('textarea') || document.querySelector('[contenteditable="true"]'));
+      if (hasBox !== window.__tuntunLastHasBox) {
+        window.__tuntunLastHasBox = hasBox;
+        window.TunTunVenice.onReady(hasBox, location.href);
+      }
+    }
   });
   observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 
-  window.__tuntunSendToNoTrack = function(text) {
+  window.__tuntunSendToVenice = function(text) {
     hidePopupsAndAds();
     var el = document.querySelector('textarea') || document.querySelector('[contenteditable="true"]');
     if (!el) {
       var info = 'url=' + location.href + ' title=' + document.title;
-      if (window.TunTunNoTrack) {
-        window.TunTunNoTrack.onError('NoTrack input not found (' + info + '). Tap "Web" to check page.');
+      if (window.TunTunVenice) {
+        window.TunTunVenice.onError('Venice input not found (' + info + '). Tap "Web" to check page.');
       }
       return false;
     }
@@ -249,8 +254,9 @@ private val NOTRACK_HEADLESS_JS = """
     var lines = trimmed.split('\n').filter(function(l) { return l.trim().length > 0; });
     var anchorLine = lines.length > 0 ? lines[lines.length - 1].trim() : trimmed;
     window.__tuntunPromptAnchor = anchorLine.slice(-48);
+    window.__tuntunFullPrompt = trimmed;
     window.__tuntunPrevAssistantCount = Array.from(document.querySelectorAll(
-      '[data-role="assistant"], [data-message-author-role="assistant"], .assistant-message, .message.assistant'
+      '[data-role="assistant"], [data-message-author-role="assistant"], [data-testid*="assistant"], .assistant-message, .message.assistant'
     )).filter(function(n) { return !isNoiseElement(n); }).length;
     window.__tuntunLastDelta = '';
     window.__tuntunWaitingReply = true;
@@ -281,11 +287,11 @@ private val NOTRACK_HEADLESS_JS = """
       } else {
         el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
       }
-    }, 180);
+    }, 200);
     return true;
   };
 
-  window.__tuntunStopNoTrack = function() {
+  window.__tuntunStopVenice = function() {
     window.__tuntunWaitingReply = false;
     var btns = Array.from(document.querySelectorAll('button'));
     var stopBtn = btns.find(function(b) {
@@ -295,14 +301,16 @@ private val NOTRACK_HEADLESS_JS = """
     if (stopBtn) stopBtn.click();
   };
 
-  if (window.TunTunNoTrack) {
-    window.TunTunNoTrack.onReady(!!(document.querySelector('textarea') || document.querySelector('[contenteditable="true"]')), location.href);
+  var initHasBox = !!(document.querySelector('textarea') || document.querySelector('[contenteditable="true"]'));
+  window.__tuntunLastHasBox = initHasBox;
+  if (window.TunTunVenice) {
+    window.TunTunVenice.onReady(initHasBox, location.href);
   }
 })();
 """.trimIndent()
 
 @Stable
-internal class NoTrackBridgeController {
+internal class VeniceBridgeController {
     var webView: WebView? = null
     var isPageReady by mutableStateOf(false)
     var hasInputBox by mutableStateOf(false)
@@ -316,24 +324,24 @@ internal class NoTrackBridgeController {
     fun sendPrompt(prompt: String, includeToolPreamble: Boolean = !toolPreambleSent) {
         val wv = webView
         if (wv == null) {
-            onErrorCallback?.invoke("NoTrack WebView is not initialized yet. Try again in a moment.")
+            onErrorCallback?.invoke("Venice WebView is not initialized yet. Try again in a moment.")
             return
         }
         val payload = if (includeToolPreamble) {
             toolPreambleSent = true
-            NOTRACK_TOOL_PREAMBLE + prompt
+            VENICE_TOOL_PREAMBLE + prompt
         } else {
             prompt
         }
         val quoted = JSONObject.quote(payload)
         wv.post {
-            wv.evaluateJavascript("window.__tuntunSendToNoTrack && window.__tuntunSendToNoTrack($quoted);", null)
+            wv.evaluateJavascript("window.__tuntunSendToVenice && window.__tuntunSendToVenice($quoted);", null)
         }
     }
 
     fun stopGeneration() {
         webView?.post {
-            webView?.evaluateJavascript("window.__tuntunStopNoTrack && window.__tuntunStopNoTrack();", null)
+            webView?.evaluateJavascript("window.__tuntunStopVenice && window.__tuntunStopVenice();", null)
         }
     }
 
@@ -342,15 +350,15 @@ internal class NoTrackBridgeController {
         isPageReady = false
         hasInputBox = false
         webView?.post {
-            webView?.loadUrl(NOTRACK_CHAT_URL)
+            webView?.loadUrl(VENICE_AGENT_URL)
         }
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun NoTrackHeadlessHost(
-    controller: NoTrackBridgeController,
+internal fun VeniceHeadlessHost(
+    controller: VeniceBridgeController,
 ) {
     val hostModifier = if (controller.showRawWeb) {
         Modifier.fillMaxSize()
@@ -383,7 +391,7 @@ internal fun NoTrackHeadlessHost(
                         object {
                             @JavascriptInterface
                             fun onReady(inputPresent: Boolean, url: String) {
-                                Log.d(TAG_NOTRACK, "onReady inputPresent=$inputPresent url=$url")
+                                Log.d(TAG_VENICE, "onReady inputPresent=$inputPresent url=$url")
                                 post {
                                     controller.isPageReady = true
                                     controller.hasInputBox = inputPresent
@@ -392,28 +400,28 @@ internal fun NoTrackHeadlessHost(
 
                             @JavascriptInterface
                             fun onDelta(text: String) {
-                                Log.d(TAG_NOTRACK, "onDelta len=${text.length}")
+                                Log.d(TAG_VENICE, "onDelta len=${text.length}")
                                 post { controller.onDeltaCallback?.invoke(text) }
                             }
 
                             @JavascriptInterface
                             fun onComplete(text: String) {
-                                Log.d(TAG_NOTRACK, "onComplete len=${text.length}")
+                                Log.d(TAG_VENICE, "onComplete len=${text.length}")
                                 post { controller.onCompleteCallback?.invoke(text) }
                             }
 
                             @JavascriptInterface
                             fun onError(msg: String) {
-                                Log.e(TAG_NOTRACK, "onError: $msg")
+                                Log.e(TAG_VENICE, "onError: $msg")
                                 post { controller.onErrorCallback?.invoke(msg) }
                             }
                         },
-                        "TunTunNoTrack",
+                        "TunTunVenice",
                     )
                     webChromeClient = object : WebChromeClient() {
                         override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
                             if (cm != null) {
-                                Log.d(TAG_NOTRACK, "JS[${cm.messageLevel()}]: ${cm.message()}")
+                                Log.d(TAG_VENICE, "JS[${cm.messageLevel()}]: ${cm.message()}")
                             }
                             return super.onConsoleMessage(cm)
                         }
@@ -421,7 +429,7 @@ internal fun NoTrackHeadlessHost(
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                             val host = request?.url?.host.orEmpty().lowercase()
-                            if (BLOCKED_AD_DOMAINS.any { host.contains(it) }) {
+                            if (VENICE_BLOCKED_DOMAINS.any { host.contains(it) }) {
                                 return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                             }
                             return super.shouldInterceptRequest(view, request)
@@ -429,27 +437,27 @@ internal fun NoTrackHeadlessHost(
 
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                             val u = request?.url?.toString().orEmpty()
-                            return !u.startsWith("https://notrack.ai")
+                            return !(u.startsWith("https://venice.ai") || u.startsWith("https://clerk.venice.ai"))
                         }
 
                         override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
                             if (request?.isForMainFrame == true) {
-                                Log.e(TAG_NOTRACK, "HTTP ${errorResponse?.statusCode} on ${request.url}")
+                                Log.e(TAG_VENICE, "HTTP ${errorResponse?.statusCode} on ${request.url}")
                             }
                         }
 
                         override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                             if (request?.isForMainFrame == true) {
-                                Log.e(TAG_NOTRACK, "WebError ${error?.errorCode}: ${error?.description}")
+                                Log.e(TAG_VENICE, "WebError ${error?.errorCode}: ${error?.description}")
                             }
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
-                            Log.d(TAG_NOTRACK, "onPageFinished url=$url")
-                            view?.evaluateJavascript(NOTRACK_HEADLESS_JS, null)
+                            Log.d(TAG_VENICE, "onPageFinished url=$url")
+                            view?.evaluateJavascript(VENICE_HEADLESS_JS, null)
                         }
                     }
-                    loadUrl(NOTRACK_CHAT_URL)
+                    loadUrl(VENICE_AGENT_URL)
                     controller.webView = this
                 }
             },
@@ -468,11 +476,11 @@ internal fun extractShellCommandFromReply(text: String): String? {
     val fenceRegex = Regex("```(?:bash|sh|shell|zsh|console|terminal)\\s*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
     val match = fenceRegex.findAll(text).lastOrNull() ?: return null
     val cmd = match.groupValues[1].trim().replace(Regex("^\\$\\s+", RegexOption.MULTILINE), "")
-    if (cmd.isBlank() || cmd == "<command>" || cmd.startsWith("<") && cmd.endsWith(">")) return null
+    if (cmd.isBlank() || cmd == "<command>" || (cmd.startsWith("<") && cmd.endsWith(">"))) return null
     return cmd
 }
 
-internal fun runNoTrackTerminalCommand(
+internal fun runVeniceTerminalCommand(
     context: android.content.Context,
     bridge: BridgeProcessManager,
     vault: VaultRepository,
