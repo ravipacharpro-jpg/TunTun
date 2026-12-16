@@ -471,6 +471,7 @@ fun TunTunChatScreen(
     val agentTabSnapshots = remember {
         mutableMapOf<String, Pair<Pair<String, String?>, Pair<List<ChatMessage>, ModelOption?>>>()
     }
+    val bridgeAuthCache = remember { androidx.compose.runtime.mutableStateMapOf<AgentKind, BridgeAuthStatus>() }
     DisposableEffect(context) {
         val voiceCmdReceiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -2099,7 +2100,6 @@ fun TunTunChatScreen(
                     val openCodeState = moduleInfos.firstOrNull { it.module == ManagedModuleId.OPENCODE }?.state
                         ?: ModuleInstallState.NotInstalled
                     val coreReady = openCodeState is ModuleInstallState.Installed
-                    var bridgeAuthStatus by remember(activeAgent) { mutableStateOf(BridgeAuthStatus()) }
                     var signInBusy by remember(activeAgent) { mutableStateOf(false) }
                     var installProgress by remember(activeAgent) { mutableStateOf(0f) }
                     var signInStatusText by remember(activeAgent) { mutableStateOf("") }
@@ -2116,13 +2116,15 @@ fun TunTunChatScreen(
                     }
                     LaunchedEffect(activeAgent, resumeTick) {
                         if (activeAgent.supportsLocalBridgeOAuth()) {
-                            bridgeAuthStatus = fetchBridgeAuthStatus(context, activeAgent)
+                            bridgeAuthCache[activeAgent] = fetchBridgeAuthStatus(context, activeAgent)
                         }
                     }
+                    val currentBridgeAuth = bridgeAuthCache[activeAgent]
                     EmptyWorkspaceState(
                         activeAgent = activeAgent,
                         activeAgentName = activeCustomAgent?.displayName ?: activeAgent.displayName,
-                        bridgeAuthStatus = bridgeAuthStatus,
+                        bridgeAuthStatus = currentBridgeAuth,
+                        authChecking = activeAgent.supportsLocalBridgeOAuth() && currentBridgeAuth == null,
                         signInBusy = signInBusy,
                         installProgress = installProgress,
                         signInStatusText = signInStatusText,
@@ -2137,7 +2139,7 @@ fun TunTunChatScreen(
                                         signInStatusText = msg
                                     }
                                     signInBusy = false
-                                    bridgeAuthStatus = fetchBridgeAuthStatus(context, activeAgent)
+                                    bridgeAuthCache[activeAgent] = fetchBridgeAuthStatus(context, activeAgent)
                                 }
                             }
                         },
@@ -2150,7 +2152,7 @@ fun TunTunChatScreen(
                                         signInStatusText = msg
                                     }
                                     signInBusy = false
-                                    bridgeAuthStatus = fetchBridgeAuthStatus(context, activeAgent)
+                                    bridgeAuthCache[activeAgent] = fetchBridgeAuthStatus(context, activeAgent)
                                 }
                             }
                         },
@@ -4286,7 +4288,8 @@ private fun ManusTaskTimelineCard(steps: List<AgentStep>, initiallyExpanded: Boo
 private fun EmptyWorkspaceState(
     activeAgent: AgentKind = AgentKind.OPENCODE,
     activeAgentName: String = AgentKind.OPENCODE.displayName,
-    bridgeAuthStatus: BridgeAuthStatus = BridgeAuthStatus(),
+    bridgeAuthStatus: BridgeAuthStatus? = null,
+    authChecking: Boolean = false,
     signInBusy: Boolean = false,
     installProgress: Float = 0f,
     signInStatusText: String = "",
@@ -4309,7 +4312,7 @@ private fun EmptyWorkspaceState(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.Start,
     ) {
-        if (activeAgent.supportsLocalBridgeOAuth() && !bridgeAuthStatus.signedIn) {
+        if (activeAgent.supportsLocalBridgeOAuth() && !authChecking && bridgeAuthStatus != null && !bridgeAuthStatus.signedIn) {
             Surface(
                 shape = TunTunTokens.Radii.Card,
                 color = MaterialTheme.colorScheme.surfaceVariant,
