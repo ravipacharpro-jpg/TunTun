@@ -86,6 +86,8 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
 
     private var currentState = IslandState.IDLE
     private var awaitingCommandAfterWake = false
+    private var isConversing = false
+    private var consecutiveSilenceCount = 0
     private var voiceSessionId: String? = null
     private val freefallHistory = mutableListOf<Pair<String, String>>()
     private var actionTapPulseUntilMs = 0L
@@ -165,7 +167,7 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                             awaitingCommandAfterWake = true
                             startListening(isWakePass = false)
                         } else if (currentState == IslandState.SPEAKING) {
-                            if (DynamicIslandPrefs.isHandsFreeWakeWord(this@DynamicIslandService)) {
+                            if (isConversing || DynamicIslandPrefs.isHandsFreeWakeWord(this@DynamicIslandService)) {
                                 // Continuous conversation: automatically listen for follow-up turn!
                                 awaitingCommandAfterWake = true
                                 startListening(isWakePass = false)
@@ -525,12 +527,22 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                             }
                             scheduleWakeListening(backoff)
                         }
-                    } else if (awaitingCommandAfterWake && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
-                        // Silent follow-up timeout: quietly return to hands-free wake mode
-                        awaitingCommandAfterWake = false
-                        transitionTo(IslandState.IDLE, "TunTun", "")
-                        if (DynamicIslandPrefs.isHandsFreeWakeWord(this@DynamicIslandService)) {
-                            scheduleWakeListening(300L)
+                    } else if ((isConversing || awaitingCommandAfterWake) && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                        consecutiveSilenceCount++
+                        if (isConversing && consecutiveSilenceCount <= 3) {
+                            mainHandler.postDelayed({
+                                if (isConversing && currentState == IslandState.LISTENING) {
+                                    startListening(isWakePass = false)
+                                }
+                            }, 350L)
+                        } else {
+                            isConversing = false
+                            awaitingCommandAfterWake = false
+                            consecutiveSilenceCount = 0
+                            transitionTo(IslandState.IDLE, "TunTun", "")
+                            if (DynamicIslandPrefs.isHandsFreeWakeWord(this@DynamicIslandService)) {
+                                scheduleWakeListening(300L)
+                            }
                         }
                     } else {
                         val msg = when (error) {
@@ -554,6 +566,7 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
 
                 override fun onResults(results: Bundle?) {
                     isRecognizerActive = false
+                    consecutiveSilenceCount = 0
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()?.trim().orEmpty()
                     handleSpeechResult(spoken, isWakePass)
@@ -640,6 +653,8 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                 return
             }
             val remainder = spoken.substring(matchedIdx + matchedLen).trim(' ', ',', '.', '?', '!')
+            isConversing = true
+            consecutiveSilenceCount = 0
             if (remainder.isBlank()) {
                 transitionTo(IslandState.LISTENING, "Yes?", "Listening...")
                 speak("Haan, boliye?", utteranceId = "wake_ack")
@@ -648,6 +663,8 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
             processVoiceCommand(remainder)
         } else {
             awaitingCommandAfterWake = false
+            isConversing = true
+            consecutiveSilenceCount = 0
             processVoiceCommand(spoken)
         }
     }
@@ -658,7 +675,17 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
 
         // 1. Direct Island / App / Device controls
         when {
+            lower == "stop" || lower == "bye" || lower == "band karo" || lower == "chup" || lower == "stop listening" -> {
+                isConversing = false
+                awaitingCommandAfterWake = false
+                transitionTo(IslandState.IDLE, "TunTun", "")
+                if (DynamicIslandPrefs.isHandsFreeWakeWord(this)) {
+                    scheduleWakeListening(800L)
+                }
+                return
+            }
             lower.contains("island band") || lower.contains("turn off island") || lower.contains("close island") -> {
+                isConversing = false
                 speak("Dynamic Island band kar raha hoon.")
                 mainHandler.postDelayed({ DynamicIslandPrefs.stopService(this) }, 1400L)
                 return
@@ -1038,9 +1065,11 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                             setOnCompletionListener {
                                 audioFile.delete()
                                 if (currentState == IslandState.SPEAKING) {
-                                    transitionTo(IslandState.IDLE, "TunTun", "")
-                                    if (DynamicIslandPrefs.isHandsFreeWakeWord(this@DynamicIslandService)) {
-                                        scheduleWakeListening(1200L)
+                                    if (isConversing || DynamicIslandPrefs.isHandsFreeWakeWord(this@DynamicIslandService)) {
+                                        awaitingCommandAfterWake = true
+                                        startListening(isWakePass = false)
+                                    } else {
+                                        transitionTo(IslandState.IDLE, "TunTun", "")
                                     }
                                 }
                             }
@@ -1263,8 +1292,13 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         private fun handleTap(e: MotionEvent) {
             Log.d(TAG, "Island tapped in state=$currentState x=${e.x}")
             when (currentState) {
-                IslandState.IDLE -> startListening(isWakePass = false)
+                IslandState.IDLE -> {
+                    isConversing = true
+                    consecutiveSilenceCount = 0
+                    startListening(isWakePass = false)
+                }
                 IslandState.LISTENING -> {
+                    isConversing = false
                     stopListening()
                     transitionTo(IslandState.IDLE, "TunTun", "")
                 }
@@ -1272,9 +1306,12 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                     runCatching { tts?.stop() }
                     runCatching { mediaPlayer?.stop() }
                     // Instant barge-in: tap while speaking to interrupt and speak immediately
+                    isConversing = true
+                    consecutiveSilenceCount = 0
                     startListening(isWakePass = false)
                 }
                 IslandState.THINKING -> {
+                    isConversing = false
                     transitionTo(IslandState.IDLE, "TunTun", "")
                 }
                 IslandState.MENU -> {

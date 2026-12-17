@@ -1957,20 +1957,6 @@ fun TunTunChatScreen(
                         colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
                     )
 
-                    NavigationDrawerItem(
-                        label = { Text("Commands") },
-                        icon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
-                        selected = false,
-                        onClick = {
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                            scope.launch { drawerState.close() }
-                            showControlMenu = true
-                            if (activeCustomAgent == null) loadModels(activeAgent)
-                        },
-                        colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
-                    )
-
                     Column(
                         modifier = Modifier
                             .weight(1f)
