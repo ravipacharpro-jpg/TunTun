@@ -215,7 +215,7 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
             engine.language = Locale.US
         }
         engine.setSpeechRate((baseSpeed * speedMul).coerceIn(0.6f, 1.8f))
-        engine.setPitch(pitch)
+        engine.setPitch(1.0f)
 
         runCatching {
             val voices = engine.voices?.toList().orEmpty()
@@ -225,7 +225,8 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                 .sortedByDescending { v ->
                     val n = v.name.lowercase()
                     var score = 0
-                    if (n.contains("network")) score += 4
+                    if (v.isNetworkConnectionRequired || n.contains("network")) score += 10
+                    if (v.quality >= 400) score += 6
                     if (wantMale && (n.contains("male") || n.contains("-m-") || n.contains("hid") || n.contains("end"))) score += 3
                     if (!wantMale && (n.contains("female") || n.contains("-f-") || n.contains("hia") || n.contains("enc"))) score += 3
                     score
@@ -973,9 +974,11 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         }
         val body = JSONObject().apply {
             put("model", model)
-            put("max_tokens", 120)
+            put("max_tokens", 180)
             put("messages", JSONArray().apply {
-                put(JSONObject().put("role", "system").put("content", "Reply concisely in 1-2 short sentences suitable for voice readout."))
+                if (!prompt.startsWith("You are TunTun,")) {
+                    put(JSONObject().put("role", "system").put("content", "Reply concisely in 1-2 short sentences suitable for voice readout."))
+                }
                 put(JSONObject().put("role", "user").put("content", prompt))
             })
         }
@@ -1000,8 +1003,10 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         }
         val body = JSONObject().apply {
             put("model", "claude-3-5-haiku-latest")
-            put("max_tokens", 120)
-            put("system", "Reply concisely in 1-2 short sentences suitable for voice readout.")
+            put("max_tokens", 180)
+            if (!prompt.startsWith("You are TunTun,")) {
+                put("system", "Reply concisely in 1-2 short sentences suitable for voice readout.")
+            }
             put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
         }
         OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }

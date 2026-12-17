@@ -1245,12 +1245,22 @@ fun TunTunChatScreen(
                 scope.launch {
                     resolvedHistoryRepo.saveSession(vTab.currentSessionId, AgentKind.VENICE, vTab.messages.toList())
                 }
-                extractShellCommandFromReply(cleanFinal)?.let { cmd ->
+                val cmd = extractShellCommandFromReply(cleanFinal)
+                if (cmd != null) {
                     if (veniceAlwaysOn) {
                         runVeniceCommandAndContinue(cmd)
                     } else {
                         venicePendingCmd = cmd
                     }
+                } else if (vTab.queuedPrompts.isNotEmpty()) {
+                    val next = vTab.queuedPrompts.removeAt(0)
+                    dispatchPrompt(next.first, next.second, next.third, bypassLimitedCheck = true, alreadyAddedToChat = false, targetTab = vTab, targetAgent = AgentKind.VENICE, targetCustomAgent = null)
+                }
+            } else {
+                vTab.isRunning = false
+                if (vTab.queuedPrompts.isNotEmpty()) {
+                    val next = vTab.queuedPrompts.removeAt(0)
+                    dispatchPrompt(next.first, next.second, next.third, bypassLimitedCheck = true, alreadyAddedToChat = false, targetTab = vTab, targetAgent = AgentKind.VENICE, targetCustomAgent = null)
                 }
             }
         }
@@ -1260,6 +1270,10 @@ fun TunTunChatScreen(
             vTab.streamingText = ""
             vTab.displayedStreamText = ""
             vTab.runError = errMsg
+            if (vTab.queuedPrompts.isNotEmpty()) {
+                val next = vTab.queuedPrompts.removeAt(0)
+                dispatchPrompt(next.first, next.second, next.third, bypassLimitedCheck = true, alreadyAddedToChat = false, targetTab = vTab, targetAgent = AgentKind.VENICE, targetCustomAgent = null)
+            }
         }
     }
 

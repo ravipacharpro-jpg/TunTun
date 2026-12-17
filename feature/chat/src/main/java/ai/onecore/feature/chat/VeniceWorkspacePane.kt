@@ -290,8 +290,9 @@ private val VENICE_HEADLESS_JS = """
   function isStillGenerating() {
     var btns = Array.from(document.querySelectorAll('button'));
     return btns.some(function(b) {
-      var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '')).toLowerCase();
-      return (lbl.includes('stop') || lbl.includes('cancel')) && b.offsetParent !== null;
+      var lbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.innerText || '')).trim().toLowerCase();
+      if (lbl.indexOf('voice') !== -1 || lbl.indexOf('record') !== -1 || lbl.indexOf('listen') !== -1) return false;
+      return (lbl === 'stop' || lbl.indexOf('stop generating') !== -1 || lbl.indexOf('stop streaming') !== -1) && b.offsetParent !== null;
     });
   }
 

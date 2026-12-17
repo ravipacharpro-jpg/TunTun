@@ -19,6 +19,13 @@ internal suspend fun runFreefallScreenLoop(
     onStatusUpdate: (title: String, subtitle: String) -> Unit,
     queryBrain: suspend (String) -> String?,
 ): String {
+    // 0. Zero-latency local fast-path (<50ms, no LLM round-trip needed for clear device/UI commands)
+    tryLocalFastCommand(context, userCommand, onStatusUpdate)?.let { fastReply ->
+        history.add(userCommand to fastReply)
+        while (history.size > 10) history.removeAt(0)
+        return fastReply
+    }
+
     val accessEnabled = TunTunAccessibilityService.isEnabled()
     val historyText = history.takeLast(6).joinToString("\n") { (u, a) ->
         "User: $u\nAssistant: $a"
@@ -210,11 +217,80 @@ internal suspend fun runFreefallScreenLoop(
     }
 
     val result = finalReply.ifBlank {
-        if (actionTrace.isNotEmpty()) "Ho gaya." else "Abhi jawab nahi mil paya, ek second baad phir try karein."
+        if (actionTrace.isNotEmpty()) {
+            "Ho gaya."
+        } else {
+            "AI backend connect nahi hua. Settings mein Gemini ya OpenAI key add karein, ya Antigravity sign-in check karein."
+        }
     }
     history.add(userCommand to result)
     while (history.size > 10) history.removeAt(0)
     return result
+}
+
+private fun tryLocalFastCommand(
+    context: Context,
+    command: String,
+    onStatusUpdate: (String, String) -> Unit,
+): String? {
+    val raw = command.trim()
+    val low = raw.lowercase().trimEnd('.', '!', '?')
+    val accessOn = TunTunAccessibilityService.isEnabled()
+
+    // Open app: "open youtube", "whatsapp kholo"
+    val openMatch = Regex("^(?:open|launch|start)\\s+(.+)$", RegexOption.IGNORE_CASE).find(raw)
+        ?: Regex("^(.+?)\\s+(?:kholo|chalao|open karo)$", RegexOption.IGNORE_CASE).find(raw)
+    if (openMatch != null) {
+        val target = openMatch.groupValues[1].trim()
+        if (target.isNotBlank() && !target.contains("settings", ignoreCase = true) && !target.contains("notification", ignoreCase = true)) {
+            onStatusUpdate("Opening", target)
+            if (TunTunAccessibilityService.openAppByName(context, target)) {
+                return "$target khol diya."
+            }
+        }
+    }
+
+    if (!accessOn) return null
+
+    when {
+        low == "back" || low == "go back" || low == "peeche jao" || low == "piche jao" -> {
+            onStatusUpdate("Tapping", "Back")
+            TunTunAccessibilityService.performBack()
+            return "Back kar diya."
+        }
+        low == "home" || low == "go home" || low == "home jao" -> {
+            onStatusUpdate("Tapping", "Home")
+            TunTunAccessibilityService.performHome()
+            return "Home screen par aa gaye."
+        }
+        low == "recents" || low == "recent apps" -> {
+            onStatusUpdate("Tapping", "Recents")
+            TunTunAccessibilityService.performRecents()
+            return "Recent apps khol diye."
+        }
+        low.contains("scroll down") || low.contains("neeche scroll") || low.contains("niche scroll") -> {
+            onStatusUpdate("Scrolling", "down")
+            TunTunAccessibilityService.scrollScreen("down")
+            return "Neeche scroll kar diya."
+        }
+        low.contains("scroll up") || low.contains("upar scroll") -> {
+            onStatusUpdate("Scrolling", "up")
+            TunTunAccessibilityService.scrollScreen("up")
+            return "Upar scroll kar diya."
+        }
+    }
+
+    val clickMatch = Regex("^(?:click|tap|press)\\s+(.+)$", RegexOption.IGNORE_CASE).find(raw)
+        ?: Regex("^(.+?)\\s+(?:pe click|par click|dabao|tap karo)$", RegexOption.IGNORE_CASE).find(raw)
+    if (clickMatch != null) {
+        val label = clickMatch.groupValues[1].trim().trim('"', '\'')
+        if (label.isNotBlank() && TunTunAccessibilityService.clickByText(label)) {
+            onStatusUpdate("Tapping", label)
+            return "$label par tap kar diya."
+        }
+    }
+
+    return null
 }
 
 private fun unquoteFreefallArg(raw: String): String {
