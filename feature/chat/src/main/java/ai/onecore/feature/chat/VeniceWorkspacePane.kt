@@ -149,6 +149,16 @@ private val VENICE_HEADLESS_JS = """
       var cls = (codeEl && codeEl.className) ? codeEl.className : '';
       var m = cls.match(/language-([a-zA-Z0-9_-]+)/);
       var lang = m ? m[1] : '';
+      if (!lang) {
+        var prevTxt = (node.previousElementSibling && node.previousElementSibling.innerText || '').trim().toLowerCase();
+        var parentFirst = (node.parentElement && node.parentElement.firstElementChild && node.parentElement.firstElementChild !== node)
+          ? (node.parentElement.firstElementChild.innerText || '').trim().toLowerCase()
+          : '';
+        var hint = prevTxt || parentFirst;
+        if (/^(bash|sh|shell|zsh|console|terminal)\b/.test(hint)) {
+          lang = hint.match(/^(bash|sh|shell|zsh|console|terminal)/)[1];
+        }
+      }
       return '\n```' + lang + '\n' + raw.trim() + '\n```\n';
     }
     if (tag === 'CODE') {
@@ -230,15 +240,27 @@ private val VENICE_HEADLESS_JS = """
     return [];
   }
 
+  function stripPromptEcho(txt) {
+    if (!txt) return '';
+    var out = txt.trim();
+    if (window.__tuntunPromptAnchor && window.__tuntunPromptAnchor.length >= 3) {
+      var pos = out.lastIndexOf(window.__tuntunPromptAnchor);
+      if (pos !== -1 && pos < 240) {
+        out = out.slice(pos + window.__tuntunPromptAnchor.length).trim();
+      }
+    }
+    return out;
+  }
+
   function extractLatestReply() {
     var els = getAssistantElements();
     if (els.length > window.__tuntunPrevAssistantCount) {
       var last = els[els.length - 1];
-      var md = cleanReplyText(nodeToMarkdown(last));
+      var md = stripPromptEcho(cleanReplyText(nodeToMarkdown(last)));
       if (!isPlaceholderOrPrompt(md)) return md;
     } else if (els.length > 0 && window.__tuntunPrevAssistantCount === 0) {
       var last0 = els[els.length - 1];
-      var md0 = cleanReplyText(nodeToMarkdown(last0));
+      var md0 = stripPromptEcho(cleanReplyText(nodeToMarkdown(last0)));
       if (!isPlaceholderOrPrompt(md0)) return md0;
     }
     var root = document.querySelector('main') || document.body;
@@ -253,16 +275,12 @@ private val VENICE_HEADLESS_JS = """
         var idx = full.indexOf(window.__tuntunPromptAnchor, searchFrom);
         if (idx === -1) idx = full.lastIndexOf(window.__tuntunPromptAnchor);
         if (idx !== -1 && idx >= searchFrom) {
-          var after = full.slice(idx + window.__tuntunPromptAnchor.length).trim();
+          var after = stripPromptEcho(full.slice(idx + window.__tuntunPromptAnchor.length));
           if (!isPlaceholderOrPrompt(after)) return after;
         }
       }
       if (full.length > window.__tuntunBaselineText.length + 2) {
-        var diff = full.slice(window.__tuntunBaselineText.length).trim();
-        if (isPlaceholderOrPrompt(diff) && window.__tuntunPromptAnchor) {
-          var dIdx = diff.lastIndexOf(window.__tuntunPromptAnchor);
-          if (dIdx !== -1) diff = diff.slice(dIdx + window.__tuntunPromptAnchor.length).trim();
-        }
+        var diff = stripPromptEcho(full.slice(window.__tuntunBaselineText.length));
         if (!isPlaceholderOrPrompt(diff)) return diff;
       }
     }
@@ -291,6 +309,13 @@ private val VENICE_HEADLESS_JS = """
       return;
     }
     var md = extractLatestReply();
+    if (!md && window.__tuntunWaitStartedAt && (Date.now() - window.__tuntunWaitStartedAt > 45000) && !isStillGenerating()) {
+      window.__tuntunWaitingReply = false;
+      if (window.TunTunVenice) {
+        window.TunTunVenice.onError('Venice did not reply in 45s. Tap Web to check or Reset.');
+      }
+      return;
+    }
     if (!md && Date.now() - lastDbgAt > 2000) {
       lastDbgAt = Date.now();
       if (window.TunTunVenice && window.TunTunVenice.onDebug) {
@@ -367,6 +392,7 @@ private val VENICE_HEADLESS_JS = """
       '[data-role="assistant"], [data-message-author-role="assistant"], [data-testid*="assistant"], .assistant-message, .message.assistant'
     )).filter(function(n) { return !isNoiseElement(n); }).length;
     window.__tuntunLastDelta = '';
+    window.__tuntunWaitStartedAt = Date.now();
     window.__tuntunWaitingReply = true;
 
     el.focus();
@@ -645,9 +671,20 @@ internal fun VeniceHeadlessHost(
 }
 
 internal fun extractShellCommandFromReply(text: String): String? {
-    val fenceRegex = Regex("```(?:bash|sh|shell|zsh|console|terminal)\\s*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
-    val match = fenceRegex.findAll(text).lastOrNull() ?: return null
-    val cmd = match.groupValues[1].trim().replace(Regex("^\\$\\s+", RegexOption.MULTILINE), "")
+    val taggedFence = Regex("```(?:bash|sh|shell|zsh|console|terminal)\\s*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+    val taggedMatch = taggedFence.findAll(text).lastOrNull()
+    val rawCmd = if (taggedMatch != null) {
+        taggedMatch.groupValues[1]
+    } else {
+        val anyFence = Regex("(?:^|\\n)(?:bash|sh|shell)?\\s*\\n?```[a-zA-Z0-9_-]*\\s*\\n([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+        val m = anyFence.findAll(text).lastOrNull() ?: return null
+        val candidate = m.groupValues[1].trim()
+        val hasShellHint = Regex("^(?:bash|sh|shell)$", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)).containsMatchIn(text) ||
+            Regex("(?:^|\\s|;)(?:ls|pwd|whoami|echo|cd|cat|find|grep|df|du|ps|adb|git|gh|python3?|pkg|curl|mkdir|rm|cp|mv)\\b").containsMatchIn(candidate)
+        if (!hasShellHint) return null
+        candidate
+    }
+    val cmd = rawCmd.trim().replace(Regex("^\\$\\s+", RegexOption.MULTILINE), "")
     if (cmd.isBlank() || cmd == "<command>" || (cmd.startsWith("<") && cmd.endsWith(">"))) return null
     return cmd
 }
