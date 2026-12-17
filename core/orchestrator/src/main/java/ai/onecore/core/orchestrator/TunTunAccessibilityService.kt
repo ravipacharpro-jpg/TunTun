@@ -1,7 +1,13 @@
 package ai.onecore.core.orchestrator
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.Context
+import android.content.Intent
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.lang.ref.WeakReference
@@ -98,6 +104,164 @@ class TunTunAccessibilityService : AccessibilityService() {
                 }
             }
             return false
+        }
+
+        data class ScreenElement(
+            val index: Int,
+            val role: String,
+            val label: String,
+            val centerX: Int,
+            val centerY: Int,
+            val clickable: Boolean,
+            val editable: Boolean,
+        )
+
+        /**
+         * Freefall-style indexed UI snapshot for the active Android window.
+         * Returns a compact prompt-ready description + indexed element list.
+         */
+        fun readIndexedScreenState(maxElements: Int = 36): Pair<String, List<ScreenElement>> {
+            val svc = instanceRef?.get() ?: return "" to emptyList()
+            val root = svc.rootInActiveWindow ?: return "" to emptyList()
+            val pkg = root.packageName?.toString().orEmpty()
+            val elements = ArrayList<ScreenElement>(maxElements)
+            val textSnippets = LinkedHashSet<String>()
+            val rect = Rect()
+
+            fun walk(node: AccessibilityNodeInfo?) {
+                if (node == null) return
+                if (!node.isVisibleToUser) return
+                val rawText = node.text?.toString()?.trim().orEmpty()
+                val rawDesc = node.contentDescription?.toString()?.trim().orEmpty()
+                val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    node.hintText?.toString()?.trim().orEmpty()
+                } else ""
+                val label = rawText.ifBlank { rawDesc }.ifBlank { hint }.take(80)
+                val isInteractive = node.isClickable || node.isEditable || node.isCheckable
+
+                if (isInteractive && elements.size < maxElements && (label.isNotBlank() || node.isEditable)) {
+                    node.getBoundsInScreen(rect)
+                    if (rect.width() > 4 && rect.height() > 4) {
+                        val cls = node.className?.toString()?.substringAfterLast('.')?.lowercase().orEmpty()
+                        val role = when {
+                            node.isEditable -> "input"
+                            node.isCheckable -> "toggle"
+                            cls.contains("button") -> "button"
+                            else -> "item"
+                        }
+                        elements.add(
+                            ScreenElement(
+                                index = elements.size + 1,
+                                role = role,
+                                label = label.ifBlank { role },
+                                centerX = rect.centerX(),
+                                centerY = rect.centerY(),
+                                clickable = node.isClickable,
+                                editable = node.isEditable,
+                            )
+                        )
+                    }
+                } else if (label.length in 2..100 && textSnippets.size < 16) {
+                    textSnippets.add(label)
+                }
+
+                for (i in 0 until node.childCount) {
+                    walk(node.getChild(i))
+                }
+            }
+
+            walk(root)
+            val summary = buildString {
+                if (pkg.isNotBlank()) appendLine("Active app: $pkg")
+                if (elements.isNotEmpty()) {
+                    appendLine("Interactive elements:")
+                    elements.forEach { el ->
+                        appendLine("#${el.index} [${el.role}] \"${el.label}\" (${el.centerX},${el.centerY})")
+                    }
+                }
+                if (textSnippets.isNotEmpty()) {
+                    appendLine("Visible text: ${textSnippets.joinToString(" | ")}")
+                }
+            }.trim()
+            return summary to elements
+        }
+
+        fun clickAt(x: Float, y: Float): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            if (x < 0f || y < 0f) return false
+            val path = Path().apply { moveTo(x, y) }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            return svc.dispatchGesture(gesture, null, null)
+        }
+
+        fun clickElement(index: Int, elements: List<ScreenElement>): Boolean {
+            val target = elements.firstOrNull { it.index == index } ?: return false
+            return clickAt(target.centerX.toFloat(), target.centerY.toFloat())
+        }
+
+        fun typeIntoElement(text: String, index: Int?, elements: List<ScreenElement>): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            val root = svc.rootInActiveWindow ?: return false
+            if (index != null) {
+                elements.firstOrNull { it.index == index }?.let { el ->
+                    clickAt(el.centerX.toFloat(), el.centerY.toFloat())
+                }
+            }
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: findFirstEditable(root)
+                ?: return false
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        }
+
+        private fun findFirstEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            if (node.isEditable && node.isVisibleToUser) return node
+            for (i in 0 until node.childCount) {
+                findFirstEditable(node.getChild(i))?.let { return it }
+            }
+            return null
+        }
+
+        fun scrollScreen(direction: String): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            val dm = svc.resources.displayMetrics
+            val cx = dm.widthPixels / 2f
+            val down = !direction.equals("up", ignoreCase = true)
+            val startY = if (down) dm.heightPixels * 0.72f else dm.heightPixels * 0.30f
+            val endY = if (down) dm.heightPixels * 0.28f else dm.heightPixels * 0.74f
+            val path = Path().apply {
+                moveTo(cx, startY)
+                lineTo(cx, endY)
+            }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 260L)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            return svc.dispatchGesture(gesture, null, null)
+        }
+
+        fun performRecents(): Boolean =
+            instanceRef?.get()?.performGlobalAction(GLOBAL_ACTION_RECENTS) ?: false
+
+        fun openAppByName(context: Context, query: String): Boolean {
+            val q = query.trim().lowercase()
+            if (q.isBlank()) return false
+            val pm = context.packageManager
+            val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val apps = pm.queryIntentActivities(mainIntent, 0)
+            val match = apps.firstOrNull { ri ->
+                val label = ri.loadLabel(pm)?.toString().orEmpty().lowercase()
+                label == q
+            } ?: apps.firstOrNull { ri ->
+                val label = ri.loadLabel(pm)?.toString().orEmpty().lowercase()
+                val pkg = ri.activityInfo?.packageName.orEmpty().lowercase()
+                label.contains(q) || pkg.contains(q)
+            } ?: return false
+            val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return false
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return runCatching { context.startActivity(launch); true }.getOrDefault(false)
         }
 
         private fun collectTexts(

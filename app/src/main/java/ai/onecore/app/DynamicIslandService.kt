@@ -87,6 +87,7 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
     private var currentState = IslandState.IDLE
     private var awaitingCommandAfterWake = false
     private var voiceSessionId: String? = null
+    private val freefallHistory = mutableListOf<Pair<String, String>>()
     private var statusText = "TunTun"
     private var subText = ""
     private var currentRms = 0f
@@ -786,10 +787,20 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
-        // 3. Conversational AI response (via configured API or built-in OpenCode engine) — stays inside Dynamic Island!
+        // 3. Freefall-style Voice + Screen Action Loop (reads indexed UI elements, clicks/types/scrolls/opens apps, or replies directly)
         serviceScope.launch {
             val reply = withContext(Dispatchers.IO) {
-                withTimeoutOrNull(20_000L) { queryAvailableApi(command) }
+                withTimeoutOrNull(30_000L) {
+                    runFreefallScreenLoop(
+                        context = applicationContext,
+                        userCommand = command,
+                        history = freefallHistory,
+                        onStatusUpdate = { title, sub ->
+                            mainHandler.post { transitionTo(IslandState.THINKING, title, sub) }
+                        },
+                        queryBrain = { brainPrompt -> queryAvailableApi(brainPrompt) },
+                    )
+                }
             }
             Log.d(TAG, "Voice AI reply len=${reply?.length ?: 0}")
             if (!reply.isNullOrBlank()) {
@@ -859,7 +870,7 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         val signedIn = cur?.optBoolean("signedIn", false) == true || !cur?.optString("email", "").isNullOrBlank()
         if (!signedIn) return null
 
-        val voiceInstruction =
+        val voiceInstruction = if (prompt.startsWith("You are TunTun,")) prompt else
             "Reply naturally and concisely in 1-2 short spoken sentences in the user's language (Hindi/Hinglish/English): $prompt"
         val conn = (URL("${BridgeProcessManager.BASE_URL}/api/agy/prompt").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -884,7 +895,7 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         val vault = VaultRepository(applicationContext)
         val manifest = vault.manifest.value
         val adapter = OpenCodeAdapter(bridge)
-        val voiceInstruction =
+        val voiceInstruction = if (prompt.startsWith("You are TunTun,")) prompt else
             "[VOICE ASSISTANT MODE: You are TunTun, a friendly AI voice assistant. Reply naturally and concisely in 1-2 short sentences in the user's language (Hindi/Hinglish/English) suitable for voice readout. Do NOT run tools or edit files unless explicitly asked.]\n\n$prompt"
         var finalReply: String? = null
         adapter.runPrompt(
@@ -914,11 +925,15 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         val body = JSONObject().apply {
             put("contents", JSONArray().put(JSONObject().apply {
                 put("parts", JSONArray().put(JSONObject().apply {
-                    put("text", "Reply concisely in 1-2 short sentences suitable for voice readout in the user's language: $prompt")
+                    put(
+                        "text",
+                        if (prompt.startsWith("You are TunTun,")) prompt
+                        else "Reply concisely in 1-2 short sentences suitable for voice readout in the user's language: $prompt",
+                    )
                 }))
             }))
             put("generationConfig", JSONObject().apply {
-                put("maxOutputTokens", 120)
+                put("maxOutputTokens", 180)
                 put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
             })
         }
