@@ -1213,6 +1213,7 @@ fun TunTunChatScreen(
         }
     }
 
+    var onDrainVeniceQueue by remember { mutableStateOf<((AgentTabState) -> Unit)?>(null) }
     LaunchedEffect(veniceController) {
         veniceController.onDeltaCallback = { delta ->
             val vTab = getOrCreateTab(AgentKind.VENICE, null)
@@ -1253,14 +1254,12 @@ fun TunTunChatScreen(
                         venicePendingCmd = cmd
                     }
                 } else if (vTab.queuedPrompts.isNotEmpty()) {
-                    val next = vTab.queuedPrompts.removeAt(0)
-                    dispatchPrompt(next.first, next.second, next.third, bypassLimitedCheck = true, alreadyAddedToChat = false, targetTab = vTab, targetAgent = AgentKind.VENICE, targetCustomAgent = null)
+                    onDrainVeniceQueue?.invoke(vTab)
                 }
             } else {
                 vTab.isRunning = false
                 if (vTab.queuedPrompts.isNotEmpty()) {
-                    val next = vTab.queuedPrompts.removeAt(0)
-                    dispatchPrompt(next.first, next.second, next.third, bypassLimitedCheck = true, alreadyAddedToChat = false, targetTab = vTab, targetAgent = AgentKind.VENICE, targetCustomAgent = null)
+                    onDrainVeniceQueue?.invoke(vTab)
                 }
             }
         }
@@ -1271,8 +1270,7 @@ fun TunTunChatScreen(
             vTab.displayedStreamText = ""
             vTab.runError = errMsg
             if (vTab.queuedPrompts.isNotEmpty()) {
-                val next = vTab.queuedPrompts.removeAt(0)
-                dispatchPrompt(next.first, next.second, next.third, bypassLimitedCheck = true, alreadyAddedToChat = false, targetTab = vTab, targetAgent = AgentKind.VENICE, targetCustomAgent = null)
+                onDrainVeniceQueue?.invoke(vTab)
             }
         }
     }
@@ -1647,6 +1645,21 @@ fun TunTunChatScreen(
                     )
                 }
             }
+        }
+    }
+    onDrainVeniceQueue = { vTab ->
+        if (vTab.queuedPrompts.isNotEmpty()) {
+            val next = vTab.queuedPrompts.removeAt(0)
+            dispatchPrompt(
+                next.first,
+                next.second,
+                next.third,
+                bypassLimitedCheck = true,
+                alreadyAddedToChat = false,
+                targetTab = vTab,
+                targetAgent = AgentKind.VENICE,
+                targetCustomAgent = null,
+            )
         }
     }
 
