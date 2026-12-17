@@ -73,7 +73,9 @@ private val VENICE_HEADLESS_JS = """
     '25% off',
     'Use Classic Chat',
     'Terms of Service',
-    'Privacy Policy'
+    'Privacy Policy',
+    'Loading...',
+    'Think freely'
   ];
 
   function isNoiseElement(el) {
@@ -82,6 +84,10 @@ private val VENICE_HEADLESS_JS = """
     if (tag === 'FORM' || tag === 'FOOTER' || tag === 'NAV' || tag === 'HEADER' || tag === 'ASIDE') return true;
     var role = (el.getAttribute && el.getAttribute('role') || '').toLowerCase();
     if (role === 'dialog' || role === 'navigation' || role === 'banner') return true;
+    var cls = (el.className && typeof el.className === 'string') ? el.className.toLowerCase() : '';
+    if (cls.indexOf('sr-only') !== -1 || cls.indexOf('visually-hidden') !== -1) return true;
+    if (el.getAttribute && el.getAttribute('aria-live')) return true;
+    if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return true;
     return false;
   }
 
@@ -169,6 +175,8 @@ private val VENICE_HEADLESS_JS = """
       if (/^\d+:\d+\s*\/\s*\d+:\d+$/.test(t)) continue;
       if (/^Worked for\s+/i.test(t)) continue;
       if (/^Thinking\.\.\.$/i.test(t)) continue;
+      if (/^(?:Loading\.\.\.|Think freely)$/i.test(t)) continue;
+      if (/use the arrow keys to move the item|drop the item in its new position|press escape to cancel/i.test(t)) continue;
       if (NOISE_TEXTS.some(function(n) { return t === n; })) continue;
       cleaned.push(line);
     }

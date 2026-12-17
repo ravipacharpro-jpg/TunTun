@@ -742,6 +742,7 @@ fun TunTunChatScreen(
     }
 
     var onVoiceCallSpeechResult by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    var onVoiceCallSilenceRetry by remember { mutableStateOf<(() -> Unit)?>(null) }
     var onSwitchAgentForTalker by remember { mutableStateOf<((AgentKind, CustomAgentProfile?) -> Unit)?>(null) }
     var isVoiceListening by remember { mutableStateOf(false) }
     var voiceRms by remember { mutableFloatStateOf(0f) }
@@ -768,6 +769,13 @@ fun TunTunChatScreen(
             override fun onError(error: Int) {
                 isVoiceListening = false
                 voiceRms = 0f
+                if (voiceCallActive &&
+                    (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+                    !talkerThinking &&
+                    !talkerSpeaking
+                ) {
+                    onVoiceCallSilenceRetry?.invoke()
+                }
             }
             override fun onResults(results: Bundle?) {
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
@@ -788,8 +796,12 @@ fun TunTunChatScreen(
             override fun onPartialResults(partialResults: Bundle?) {
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
                 if (!partial.isNullOrBlank()) {
-                    val merged = if (voiceBaseText.isBlank()) partial else "${voiceBaseText.trimEnd()} $partial"
-                    input = TextFieldValue(text = merged, selection = TextRange(merged.length))
+                    if (voiceCallActive) {
+                        talkerLastLine = partial
+                    } else {
+                        val merged = if (voiceBaseText.isBlank()) partial else "${voiceBaseText.trimEnd()} $partial"
+                        input = TextFieldValue(text = merged, selection = TextRange(merged.length))
+                    }
                 }
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -1009,6 +1021,14 @@ fun TunTunChatScreen(
     }
 
     onVoiceCallSpeechResult = { spoken -> handleTalkerSpoken(spoken) }
+    onVoiceCallSilenceRetry = {
+        scope.launch {
+            delay(350L)
+            if (voiceCallActive && !talkerThinking && !talkerSpeaking && !isVoiceListening) {
+                startInlineListening()
+            }
+        }
+    }
 
     fun toggleVoiceCall() {
         if (voiceCallActive) {

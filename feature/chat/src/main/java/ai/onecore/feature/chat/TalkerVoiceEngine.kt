@@ -77,9 +77,9 @@ internal suspend fun queryTalkerAssistant(
         appendLine("\nUser just said: $userSpeech")
     }
 
-    val raw = callAgyTalker(bridge, fullPrompt)
-        ?: vault.getToken("gemini")?.let { callGeminiTalker(it, fullPrompt) }
+    val raw = vault.getToken("gemini")?.let { callGeminiTalker(it, fullPrompt) }
         ?: vault.getToken("openai")?.let { callOpenAiTalker(it, fullPrompt) }
+        ?: callAgyTalker(bridge, fullPrompt)
         ?: callOpenCodeTalker(bridge, vault, fullPrompt)
         ?: "Samajh gaya. Bolo kya final task chat mein bhejna hai?"
 
@@ -146,6 +146,11 @@ private fun callGeminiTalker(apiKey: String, prompt: String): String? = runCatch
     val body = JSONObject().put(
         "contents",
         JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))),
+    ).put(
+        "generationConfig",
+        JSONObject()
+            .put("maxOutputTokens", 220)
+            .put("thinkingConfig", JSONObject().put("thinkingBudget", 0)),
     )
     val conn = (url.openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"

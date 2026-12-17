@@ -842,9 +842,41 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
             }
             if (!result.isNullOrBlank()) return result.trim()
         }
-        // Fallback to built-in OpenCode engine via OpenCodeAdapter
-        return callOpenCodeBridge(prompt)
+        // Fallback to signed-in Antigravity, then built-in OpenCode engine
+        return callAntigravityBridge(prompt) ?: callOpenCodeBridge(prompt)
     }
+
+    private fun callAntigravityBridge(prompt: String): String? = runCatching {
+        val bridge = BridgeProcessManager(applicationContext)
+        bridge.ensureStarted()
+        val acctConn = (URL("${BridgeProcessManager.BASE_URL}/api/agy/accounts").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 3000
+            readTimeout = 4000
+            bridge.applyAuth(this)
+        }
+        val acctJson = JSONObject(acctConn.inputStream.bufferedReader().use { it.readText() })
+        val cur = acctJson.optJSONObject("current")
+        val signedIn = cur?.optBoolean("signedIn", false) == true || !cur?.optString("email", "").isNullOrBlank()
+        if (!signedIn) return null
+
+        val voiceInstruction =
+            "Reply naturally and concisely in 1-2 short spoken sentences in the user's language (Hindi/Hinglish/English): $prompt"
+        val conn = (URL("${BridgeProcessManager.BASE_URL}/api/agy/prompt").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 5000
+            readTimeout = 25000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            bridge.applyAuth(this)
+        }
+        val payload = JSONObject().put("prompt", voiceInstruction).put("mode", "auto")
+        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val res = JSONObject(body)
+        if (!res.optBoolean("success", false)) return null
+        res.optString("output").trim().takeIf { it.isNotBlank() }
+    }.getOrNull()
 
     private suspend fun callOpenCodeBridge(prompt: String): String? = runCatching {
         val bridge = BridgeProcessManager(applicationContext)
