@@ -770,7 +770,9 @@ fun TunTunChatScreen(
                 isVoiceListening = false
                 voiceRms = 0f
                 if (voiceCallActive &&
-                    (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+                    (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) &&
                     !talkerThinking &&
                     !talkerSpeaking
                 ) {

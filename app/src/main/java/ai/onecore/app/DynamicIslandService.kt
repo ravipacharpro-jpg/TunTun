@@ -89,6 +89,7 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
     private var isConversing = false
     private var consecutiveSilenceCount = 0
     private var voiceSessionId: String? = null
+    private var agyVoiceConversationId: String? = null
     private val freefallHistory = mutableListOf<Pair<String, String>>()
     private var actionTapPulseUntilMs = 0L
     private var statusText = "TunTun"
@@ -181,7 +182,12 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     mainHandler.post {
-                        transitionTo(IslandState.IDLE, "TunTun", "")
+                        if (isConversing && currentState == IslandState.SPEAKING) {
+                            awaitingCommandAfterWake = true
+                            startListening(isWakePass = false)
+                        } else {
+                            transitionTo(IslandState.IDLE, "TunTun", "")
+                        }
                     }
                 }
             })
@@ -527,6 +533,17 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                             }
                             scheduleWakeListening(backoff)
                         }
+                    } else if (isConversing && (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_AUDIO)) {
+                        consecutiveSilenceCount++
+                        if (consecutiveSilenceCount <= 3) {
+                            mainHandler.postDelayed({
+                                if (isConversing) startListening(isWakePass = false)
+                            }, 850L)
+                        } else {
+                            isConversing = false
+                            consecutiveSilenceCount = 0
+                            transitionTo(IslandState.IDLE, "TunTun", "")
+                        }
                     } else if ((isConversing || awaitingCommandAfterWake) && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
                         consecutiveSilenceCount++
                         if (isConversing && consecutiveSilenceCount <= 3) {
@@ -819,7 +836,7 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         // 3. Freefall-style Voice + Screen Action Loop (reads indexed UI elements, clicks/types/scrolls/opens apps, or replies directly)
         serviceScope.launch {
             val reply = withContext(Dispatchers.IO) {
-                withTimeoutOrNull(30_000L) {
+                withTimeoutOrNull(45_000L) {
                     runFreefallScreenLoop(
                         context = applicationContext,
                         userCommand = command,
@@ -902,6 +919,7 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         val acctJson = JSONObject(acctConn.inputStream.bufferedReader().use { it.readText() })
         val cur = acctJson.optJSONObject("current")
         val signedIn = cur?.optBoolean("signedIn", false) == true || !cur?.optString("email", "").isNullOrBlank()
+        Log.d(TAG, "callAntigravityBridge signedIn=$signedIn email=${cur?.optString("email")}")
         if (!signedIn) return null
 
         val voiceInstruction = if (prompt.startsWith("You are TunTun,")) prompt else
@@ -909,18 +927,31 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         val conn = (URL("${BridgeProcessManager.BASE_URL}/api/agy/prompt").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 5000
-            readTimeout = 25000
+            readTimeout = 38000
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
             bridge.applyAuth(this)
         }
-        val payload = JSONObject().put("prompt", voiceInstruction).put("mode", "auto")
+        val payload = JSONObject().apply {
+            put("prompt", voiceInstruction)
+            put("mode", "auto")
+            agyVoiceConversationId?.takeIf { it.isNotBlank() }?.let { put("conversation", it) }
+        }
         conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
         val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
         val res = JSONObject(body)
-        if (!res.optBoolean("success", false)) return null
+        if (!res.optBoolean("success", false)) {
+            Log.w(TAG, "callAntigravityBridge failed code=$code err=${res.optString("error")}")
+            if (res.optString("error").contains("unauthenticated", ignoreCase = true)) {
+                agyVoiceConversationId = null
+            }
+            return null
+        }
+        res.optString("conversation").takeIf { it.isNotBlank() }?.let { agyVoiceConversationId = it }
         res.optString("output").trim().takeIf { it.isNotBlank() }
+    }.onFailure {
+        Log.w(TAG, "callAntigravityBridge exception: ${it.message}")
     }.getOrNull()
 
     private suspend fun callOpenCodeBridge(prompt: String): String? = runCatching {

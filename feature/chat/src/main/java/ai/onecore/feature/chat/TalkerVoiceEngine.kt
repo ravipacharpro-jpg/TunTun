@@ -110,6 +110,8 @@ internal fun parseTalkerResponse(raw: String): TalkerDecision {
     return TalkerDecision(spokenReply = cleanSpoken, switchAgent = switchTo, taskToSend = task)
 }
 
+private var agyTalkerConversationId: String? = null
+
 private fun callAgyTalker(bridge: BridgeProcessManager, prompt: String): String? = runCatching {
     bridge.ensureStarted()
     val acctConn = (URL("${BridgeProcessManager.BASE_URL}/api/agy/accounts").openConnection() as HttpURLConnection).apply {
@@ -133,11 +135,13 @@ private fun callAgyTalker(bridge: BridgeProcessManager, prompt: String): String?
     val payload = JSONObject()
         .put("prompt", prompt)
         .put("mode", "auto")
+        .apply { agyTalkerConversationId?.takeIf { it.isNotBlank() }?.let { put("conversation", it) } }
     conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
     val code = conn.responseCode
     val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
     val res = JSONObject(body)
     if (!res.optBoolean("success", false)) return null
+    res.optString("conversation").takeIf { it.isNotBlank() }?.let { agyTalkerConversationId = it }
     res.optString("output").trim().takeIf { it.isNotBlank() }
 }.getOrNull()
 
