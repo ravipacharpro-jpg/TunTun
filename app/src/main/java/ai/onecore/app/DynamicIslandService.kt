@@ -88,6 +88,7 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
     private var awaitingCommandAfterWake = false
     private var voiceSessionId: String? = null
     private val freefallHistory = mutableListOf<Pair<String, String>>()
+    private var actionTapPulseUntilMs = 0L
     private var statusText = "TunTun"
     private var subText = ""
     private var currentRms = 0f
@@ -796,7 +797,12 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                         userCommand = command,
                         history = freefallHistory,
                         onStatusUpdate = { title, sub ->
-                            mainHandler.post { transitionTo(IslandState.THINKING, title, sub) }
+                            mainHandler.post {
+                                if (title == "Tapping" || title == "Typing" || title == "Scrolling" || title == "Opening") {
+                                    actionTapPulseUntilMs = System.currentTimeMillis() + 700L
+                                }
+                                transitionTo(IslandState.THINKING, title, sub)
+                            }
                         },
                         queryBrain = { brainPrompt -> queryAvailableApi(brainPrompt) },
                     )
@@ -1334,10 +1340,10 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
 
         fun animateToState(state: IslandState) {
             val (targetW, targetH, targetR) = when (state) {
-                IslandState.IDLE -> Triple(dpF(62f), dpF(46f), dpF(23f))
-                IslandState.LISTENING -> Triple(dpF(108f), dpF(46f), dpF(23f))
-                IslandState.THINKING -> Triple(dpF(98f), dpF(46f), dpF(23f))
-                IslandState.SPEAKING -> Triple(dpF(112f), dpF(46f), dpF(23f))
+                IslandState.IDLE -> Triple(dpF(70f), dpF(48f), dpF(24f))
+                IslandState.LISTENING -> Triple(dpF(72f), dpF(48f), dpF(24f))
+                IslandState.THINKING -> Triple(dpF(74f), dpF(50f), dpF(25f))
+                IslandState.SPEAKING -> Triple(dpF(72f), dpF(48f), dpF(24f))
                 IslandState.MENU -> Triple(dpF(240f), dpF(44f), dpF(22f))
             }
             sizeAnimator?.cancel()
@@ -1380,17 +1386,14 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                     drawCharacterEyes(canvas, width / 2f, height / 2f, eyeOpenRatio, gazeOffsetX, gazeOffsetY, eyeColor)
                 }
                 IslandState.LISTENING -> {
-                    drawCharacterEyes(canvas, dpF(30f), height / 2f, eyeOpenRatio.coerceAtLeast(0.22f), 0f, -dpF(0.6f), Color.parseColor("#64D2FF"))
-                    drawWaveBars(canvas, dpF(60f), height / 2f, 7, currentRms.coerceAtLeast(0.35f))
+                    drawCharacterEyes(canvas, width / 2f, height / 2f, eyeOpenRatio.coerceAtLeast(0.22f), 0f, -dpF(0.6f), Color.parseColor("#64D2FF"))
                 }
                 IslandState.THINKING -> {
-                    drawCharacterEyes(canvas, dpF(30f), height / 2f, eyeOpenRatio, gazeOffsetX, gazeOffsetY, Color.parseColor("#BF5AF2"))
-                    drawWaveBars(canvas, dpF(60f), height / 2f, 5, 0.52f)
+                    drawCharacterEyes(canvas, width / 2f, height / 2f, eyeOpenRatio, gazeOffsetX, gazeOffsetY, Color.parseColor("#BF5AF2"))
                 }
                 IslandState.SPEAKING -> {
                     val bounceY = (sin(wavePhase * 1.4) * dpF(1.4f)).toFloat()
-                    drawCharacterEyes(canvas, dpF(30f), height / 2f + bounceY, eyeOpenRatio, 0f, 0f, Color.parseColor("#5CE09A"))
-                    drawWaveBars(canvas, dpF(60f), height / 2f, 8, 0.74f)
+                    drawCharacterEyes(canvas, width / 2f, height / 2f + bounceY, eyeOpenRatio, 0f, 0f, Color.parseColor("#5CE09A"))
                 }
                 IslandState.MENU -> {
                     val w = width.toFloat()
@@ -1489,6 +1492,52 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                 canvas.drawCircle(eyeX - gap / 2f - eyeW * 0.62f, hlY, hlR, eyePaint)
                 canvas.drawCircle(eyeX + gap / 2f + eyeW * 0.38f, hlY, hlR, eyePaint)
                 eyePaint.alpha = 255
+            }
+
+            // Cute animated hands on both sides; right hand reaches out to tap when acting
+            if (!isMenu) {
+                val isActingTap = System.currentTimeMillis() < actionTapPulseUntilMs
+                val speakBob = if (currentState == IslandState.SPEAKING) (sin(wavePhase * 2.1) * dpF(2.0f)).toFloat() else 0f
+                val reachProgress = if (isActingTap) abs(sin((wavePhase * 2.6).toDouble())).toFloat() else 0f
+                val handW = dpF(6.2f)
+                val handH = dpF(9.2f)
+                val handR = dpF(3.1f)
+                val outlineColor = when (currentState) {
+                    IslandState.LISTENING -> Color.parseColor("#0A84FF")
+                    IslandState.THINKING -> Color.parseColor("#BF5AF2")
+                    IslandState.SPEAKING -> Color.parseColor("#30D158")
+                    else -> Color.parseColor("#161B22")
+                }
+
+                // Left hand
+                val lx = centerX - headW / 2f - dpF(4.2f) + lookX * 0.35f
+                val ly = centerY + dpF(3.0f) - speakBob + lookY * 0.35f
+                eyePaint.color = Color.parseColor("#F5FCF8")
+                eyePaint.alpha = 255
+                eyeRect.set(lx - handW / 2f, ly - handH / 2f, lx + handW / 2f, ly + handH / 2f)
+                canvas.drawRoundRect(eyeRect, handR, handR, eyePaint)
+                borderPaint.color = outlineColor
+                borderPaint.strokeWidth = dpF(1.3f)
+                canvas.drawRoundRect(eyeRect, handR, handR, borderPaint)
+
+                // Right hand (extends outward and downward when tapping)
+                val rx = centerX + headW / 2f + dpF(4.2f) + lookX * 0.35f + dpF(6.5f) * reachProgress
+                val ry = centerY + dpF(3.0f) + speakBob + lookY * 0.35f + dpF(4.5f) * reachProgress
+                eyePaint.color = Color.parseColor("#F5FCF8")
+                eyePaint.alpha = 255
+                eyeRect.set(rx - handW / 2f, ry - handH / 2f, rx + handW / 2f, ry + handH / 2f)
+                canvas.drawRoundRect(eyeRect, handR, handR, eyePaint)
+                borderPaint.color = outlineColor
+                canvas.drawRoundRect(eyeRect, handR, handR, borderPaint)
+
+                if (isActingTap) {
+                    wavePaint.shader = null
+                    wavePaint.color = Color.parseColor("#5CE09A")
+                    wavePaint.alpha = ((1f - reachProgress * 0.6f) * 190).toInt().coerceIn(40, 200)
+                    canvas.drawCircle(rx + dpF(1.5f), ry + handH * 0.45f, dpF(3.2f) + dpF(3.5f) * reachProgress, wavePaint)
+                    wavePaint.alpha = 255
+                }
+                borderPaint.strokeWidth = dpF(1.1f)
             }
         }
 
