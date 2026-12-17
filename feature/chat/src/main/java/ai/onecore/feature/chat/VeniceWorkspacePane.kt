@@ -179,7 +179,13 @@ private val VENICE_HEADLESS_JS = """
     var s = (t || '').trim();
     var low = s.toLowerCase();
     if (low === '' || low === '...' || low === 'thinking' || low === 'thinking...' || low === 'generating...' || low === 'typing...') return true;
-    if (window.__tuntunFullPrompt && (s === window.__tuntunFullPrompt || window.__tuntunFullPrompt.indexOf(s) !== -1)) return true;
+    var normS = low.replace(/\s+/g, ' ').trim();
+    if (normS.indexOf("user's android/linux terminal in tuntun") !== -1) return true;
+    if (normS.indexOf('background memory from past chats:') !== -1) return true;
+    if (window.__tuntunFullPrompt) {
+      var normFull = window.__tuntunFullPrompt.toLowerCase().replace(/\s+/g, ' ').trim();
+      if (normS.length > 0 && normFull.indexOf(normS) !== -1) return true;
+    }
     if (s.indexOf('[System: You are connected to the user') !== -1) return true;
     if (s.indexOf('[Terminal Output]') === 0) return true;
     return false;
@@ -230,15 +236,25 @@ private val VENICE_HEADLESS_JS = """
     var root = document.querySelector('main') || document.body;
     if (root) {
       var full = cleanReplyText(nodeToMarkdown(root));
+      var searchFrom = 0;
+      if (window.__tuntunPromptHead) {
+        var headIdx = full.lastIndexOf(window.__tuntunPromptHead);
+        if (headIdx !== -1) searchFrom = headIdx + window.__tuntunPromptHead.length;
+      }
       if (window.__tuntunPromptAnchor) {
-        var idx = full.lastIndexOf(window.__tuntunPromptAnchor);
-        if (idx !== -1) {
+        var idx = full.indexOf(window.__tuntunPromptAnchor, searchFrom);
+        if (idx === -1) idx = full.lastIndexOf(window.__tuntunPromptAnchor);
+        if (idx !== -1 && idx >= searchFrom) {
           var after = full.slice(idx + window.__tuntunPromptAnchor.length).trim();
           if (!isPlaceholderOrPrompt(after)) return after;
         }
       }
       if (full.length > window.__tuntunBaselineText.length + 2) {
         var diff = full.slice(window.__tuntunBaselineText.length).trim();
+        if (isPlaceholderOrPrompt(diff) && window.__tuntunPromptAnchor) {
+          var dIdx = diff.lastIndexOf(window.__tuntunPromptAnchor);
+          if (dIdx !== -1) diff = diff.slice(dIdx + window.__tuntunPromptAnchor.length).trim();
+        }
         if (!isPlaceholderOrPrompt(diff)) return diff;
       }
     }
@@ -334,6 +350,7 @@ private val VENICE_HEADLESS_JS = """
     var trimmed = text.trim();
     var lines = trimmed.split('\n').filter(function(l) { return l.trim().length > 0; });
     var anchorLine = lines.length > 0 ? lines[lines.length - 1].trim() : trimmed;
+    window.__tuntunPromptHead = trimmed.slice(0, 64);
     window.__tuntunPromptAnchor = anchorLine.slice(-48);
     window.__tuntunFullPrompt = trimmed;
     var root = document.querySelector('main') || document.body;
