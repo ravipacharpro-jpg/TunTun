@@ -85,11 +85,45 @@ private val VENICE_HEADLESS_JS = """
     return false;
   }
 
+  var _origFetch = window.fetch;
+  if (_origFetch && !window.__tuntunFetchHooked) {
+    window.__tuntunFetchHooked = true;
+    window.fetch = function() {
+      var reqUrl = (arguments[0] && arguments[0].url) ? arguments[0].url : String(arguments[0] || '');
+      return _origFetch.apply(this, arguments).then(function(resp) {
+        if (!resp.ok && reqUrl.indexOf('venice.ai') !== -1) {
+          var status = resp.status;
+          if (window.TunTunVenice && window.TunTunVenice.onDebug) {
+            window.TunTunVenice.onDebug('fetch_err status=' + status + ' url=' + reqUrl.slice(0, 120));
+          }
+          if (window.__tuntunWaitingReply && (status === 401 || status === 403 || status === 429)) {
+            resp.clone().text().then(function(body) {
+              if (!window.__tuntunWaitingReply) return;
+              window.__tuntunWaitingReply = false;
+              var snippet = (body || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+              window.TunTunVenice.onError('Venice HTTP ' + status + (snippet ? ': ' + snippet : ' — tap Web or Reset / change IP.'));
+            }).catch(function() {});
+          }
+        }
+        return resp;
+      });
+    };
+  }
+
   function hidePopupsAndAds() {
     document.querySelectorAll('[role="dialog"], .modal, [class*="banner"], [class*="promo"], [class*="upgrade"], [class*="pricing"], [class*="upsell"]').forEach(function(el) {
       if (!el.querySelector || !el.querySelector('textarea')) {
         var txt = (el.innerText || '').trim();
-        if (txt.indexOf('Pro') !== -1 || txt.indexOf('Sign') !== -1 || txt.indexOf('Upgrade') !== -1) {
+        if (!txt) return;
+        var low = txt.toLowerCase();
+        if (window.__tuntunWaitingReply && (low.indexOf('daily limit') !== -1 || low.indexOf('rate limit') !== -1 || low.indexOf('sign up to') !== -1 || low.indexOf('sign in to') !== -1 || low.indexOf('verify you are human') !== -1 || low.indexOf('too many requests') !== -1)) {
+          window.__tuntunWaitingReply = false;
+          if (window.TunTunVenice) {
+            window.TunTunVenice.onError('Venice: ' + txt.replace(/\s+/g, ' ').slice(0, 160) + ' (tap Web or Reset)');
+          }
+          return;
+        }
+        if (txt.indexOf('Pro') !== -1 || txt.indexOf('Upgrade') !== -1 || txt.indexOf('25% off') !== -1) {
           el.style.display = 'none';
         }
       }
@@ -236,7 +270,10 @@ private val VENICE_HEADLESS_JS = """
     if (!md && Date.now() - lastDbgAt > 2000) {
       lastDbgAt = Date.now();
       if (window.TunTunVenice && window.TunTunVenice.onDebug) {
-        window.TunTunVenice.onDebug('url=' + location.href + ' bodyLen=' + bodyTxt.length + ' sample=' + bodyTxt.slice(0, 180));
+        var dlgs = Array.from(document.querySelectorAll('[role="dialog"], .modal')).map(function(d) {
+          return (d.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        }).filter(Boolean).join(' | ');
+        window.TunTunVenice.onDebug('url=' + location.href + ' bodyLen=' + bodyTxt.length + ' gen=' + isStillGenerating() + ' tail=' + bodyTxt.slice(-140).replace(/\s+/g, ' ') + (dlgs ? ' dlg=' + dlgs : ''));
       }
     }
     if (!md) return;
