@@ -1574,29 +1574,6 @@ fun TunTunChatScreen(
         android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    fun exportChatMarkdown() {
-        if (messages.isEmpty()) {
-            showToast("Nothing to export yet")
-            return
-        }
-        val markdown = buildString {
-            append("# TunTun chat export\n\n")
-            messages.forEach { m ->
-                append("## ").append(if (m.isUser) "You" else m.agent.displayName).append("\n\n")
-                append(m.text.trim()).append("\n\n")
-            }
-        }
-        val share = Intent(Intent.ACTION_SEND).apply {
-            type = "text/markdown"
-            putExtra(Intent.EXTRA_SUBJECT, "TunTun chat export")
-            putExtra(Intent.EXTRA_TEXT, markdown)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching {
-            context.startActivity(Intent.createChooser(share, "Export chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.onFailure { showToast("No app available to share text") }
-    }
-
     fun openSettings(category: String? = null) {
         settingsInitialCategory = category
         showSettingsSheet = true
@@ -2126,7 +2103,6 @@ fun TunTunChatScreen(
                             startNewChat()
                         },
                         onSelectAgent = { switchAgent(it, null) },
-                        onExportChat = { exportChatMarkdown() },
                     )
                     val topUpdate = pendingAppUpdate
                     if (topUpdate != null) {
@@ -3317,7 +3293,6 @@ private fun TunTunTopBar(
     onOpenCustomLogin: () -> Unit = {},
     onNewChat: () -> Unit,
     onSelectAgent: (AgentKind) -> Unit = {},
-    onExportChat: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)) {
         Column(modifier = Modifier.statusBarsPadding()) {
@@ -3327,9 +3302,6 @@ private fun TunTunTopBar(
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onExportChat) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Export chat")
-                }
                 IconButton(onClick = onOpenMenu) {
                     Icon(Icons.Rounded.Menu, contentDescription = "Menu")
                 }
