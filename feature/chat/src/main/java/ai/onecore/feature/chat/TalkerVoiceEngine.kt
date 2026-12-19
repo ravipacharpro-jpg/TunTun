@@ -75,9 +75,11 @@ internal suspend fun queryTalkerAssistant(
         appendLine("\nUser just said: $userSpeech")
     }
 
-    val raw = vault.getToken("gemini")?.let { callGeminiTalker(it, fullPrompt) }
+    // Use the full power of the Google account signed in to Antigravity first;
+    // API keys and the built-in OpenCode engine are only fallbacks.
+    val raw = callAgyTalker(bridge, fullPrompt)
+        ?: vault.getToken("gemini")?.let { callGeminiTalker(it, fullPrompt) }
         ?: vault.getToken("openai")?.let { callOpenAiTalker(it, fullPrompt) }
-        ?: callAgyTalker(bridge, fullPrompt)
         ?: callOpenCodeTalker(bridge, vault, fullPrompt)
         ?: "Samajh gaya. Bolo kya final task chat mein bhejna hai?"
 

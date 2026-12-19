@@ -876,6 +876,12 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
     }
 
     private suspend fun queryAvailableApi(prompt: String): String? {
+        // The Google account signed in to Antigravity is the primary brain for the
+        // voice + screen-action loop. It keeps one AGY conversation across turns,
+        // so the assistant remembers what it already did on screen. Provider keys
+        // and the built-in OpenCode engine stay as fallbacks when AGY is signed out.
+        callAntigravityBridge(prompt)?.let { return it }
+
         val vault = VaultRepository(this)
         val preferred = DynamicIslandPrefs.getApiProvider(this)
         val order = if (preferred == "auto") {
@@ -896,8 +902,8 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
             }
             if (!result.isNullOrBlank()) return result.trim()
         }
-        // Fallback to signed-in Antigravity, then built-in OpenCode engine
-        return callAntigravityBridge(prompt) ?: callOpenCodeBridge(prompt)
+        // Built-in OpenCode engine is the last resort.
+        return callOpenCodeBridge(prompt)
     }
 
     private fun callAntigravityBridge(prompt: String): String? = runCatching {
