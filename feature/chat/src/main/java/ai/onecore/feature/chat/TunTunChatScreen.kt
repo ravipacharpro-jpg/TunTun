@@ -219,6 +219,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 import java.io.File
 
@@ -938,6 +939,16 @@ fun TunTunChatScreen(
         tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, messageId)
     }
 
+    fun rearmMicIfIdle() {
+        if (!voiceCallActive || talkerThinking || talkerSpeaking || isVoiceListening) return
+        scope.launch {
+            delay(260L)
+            if (voiceCallActive && !talkerThinking && !talkerSpeaking && !isVoiceListening) {
+                launchVoiceInput()
+            }
+        }
+    }
+
     fun speakTalkerReply(rawText: String) {
         val clean = rawText
             .replace(Regex("```[\\s\\S]*?```"), " code snippet ")
@@ -949,32 +960,39 @@ fun TunTunChatScreen(
         talkerLastLine = clean
         talkerSpeaking = true
         scope.launch {
-            val neuralFile = withContext(Dispatchers.IO) {
-                synthesizeNeuralSpeechFile(context, vault, clean)
-            }
-            if (neuralFile != null && voiceCallActive) {
-                runCatching { tts.stop() }
-                speakingMessageId = null
-                runCatching { neuralPlayer?.stop(); neuralPlayer?.release() }
-                neuralPlayer = playNeuralAudioFile(neuralFile) {
-                    scope.launch(Dispatchers.Main) {
-                        runCatching { neuralPlayer?.release() }
-                        neuralPlayer = null
-                        talkerSpeaking = false
-                        if (voiceCallActive && !isVoiceListening && !talkerThinking) {
-                            delay(260L)
-                            if (voiceCallActive && !isVoiceListening && !talkerThinking) {
-                                launchVoiceInput()
-                            }
-                        }
-                    }
+            val neuralFile = try {
+                withTimeoutOrNull(10_000L) {
+                    withContext(Dispatchers.IO) { synthesizeNeuralSpeechFile(context, vault, clean) }
                 }
-            } else if (voiceCallActive) {
-                // Fallback to Android neural TTS; LaunchedEffect below handles completion & mic re-arm.
-                val uttId = "talker-${System.currentTimeMillis()}"
-                toggleSpeak(uttId, clean)
-            } else {
-                talkerSpeaking = false
+            } catch (t: Throwable) {
+                null
+            }
+            var playing = false
+            try {
+                if (neuralFile != null && voiceCallActive) {
+                    runCatching { tts.stop() }
+                    speakingMessageId = null
+                    runCatching { neuralPlayer?.stop(); neuralPlayer?.release() }
+                    playing = playNeuralAudioFile(neuralFile) {
+                        scope.launch(Dispatchers.Main) {
+                            runCatching { neuralPlayer?.release() }
+                            neuralPlayer = null
+                            talkerSpeaking = false
+                            rearmMicIfIdle()
+                        }
+                    } != null
+                } else if (voiceCallActive && ttsReady) {
+                    // Fallback to Android neural TTS; LaunchedEffect below handles completion & mic re-arm.
+                    val uttId = "talker-${System.currentTimeMillis()}"
+                    toggleSpeak(uttId, clean)
+                    playing = true
+                }
+            } finally {
+                // A failed TTS path must never strand the assistant in "speaking".
+                if (!playing) {
+                    talkerSpeaking = false
+                    rearmMicIfIdle()
+                }
             }
         }
     }
@@ -986,31 +1004,44 @@ fun TunTunChatScreen(
         talkerThinking = true
         talkerLastLine = "Thinking..."
         scope.launch {
-            val attachedPaths = attachedFiles.map { it.localPath }
-            val decision = withContext(Dispatchers.IO) {
-                queryTalkerAssistant(
-                    context = context,
-                    bridge = bridge,
-                    vault = vault,
-                    activeAgent = activeAgent,
-                    history = talkerHistory.toList(),
-                    userSpeech = spoken,
-                    attachedPaths = attachedPaths,
-                )
+            var decision: TalkerDecision? = null
+            try {
+                val attachedPaths = attachedFiles.map { it.localPath }
+                decision = withTimeoutOrNull(25_000L) {
+                    withContext(Dispatchers.IO) {
+                        queryTalkerAssistant(
+                            context = context,
+                            bridge = bridge,
+                            vault = vault,
+                            activeAgent = activeAgent,
+                            history = talkerHistory.toList(),
+                            userSpeech = spoken,
+                            attachedPaths = attachedPaths,
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                // Fall through to the spoken fallback so the mic always re-arms.
+            } finally {
+                // Never leave the assistant stuck in "Thinking" after a hang or error.
+                talkerThinking = false
             }
-            talkerThinking = false
             if (!voiceCallActive) return@launch
-            if (decision.spokenReply.isNotBlank()) {
-                talkerHistory.add(TalkerTurn(isUser = false, text = decision.spokenReply))
-                while (talkerHistory.size > 16) talkerHistory.removeAt(0)
-                speakTalkerReply(decision.spokenReply)
-            } else if (!isVoiceListening) {
-                delay(300L)
-                if (voiceCallActive) launchVoiceInput()
+            val result = decision
+            if (result == null) {
+                speakTalkerReply("Abhi jawab slow aa raha hai — main sun raha hoon, phir bolo.")
+                return@launch
             }
-            val task = decision.taskToSend
+            if (result.spokenReply.isNotBlank()) {
+                talkerHistory.add(TalkerTurn(isUser = false, text = result.spokenReply))
+                while (talkerHistory.size > 16) talkerHistory.removeAt(0)
+                speakTalkerReply(result.spokenReply)
+            } else if (!isVoiceListening) {
+                rearmMicIfIdle()
+            }
+            val task = result.taskToSend
             if (!task.isNullOrBlank()) {
-                val targetAgent = decision.switchAgent ?: activeAgent
+                val targetAgent = result.switchAgent ?: activeAgent
                 if (targetAgent != activeAgent || activeCustomAgent != null) {
                     onSwitchAgentForTalker?.invoke(targetAgent, null)
                 }

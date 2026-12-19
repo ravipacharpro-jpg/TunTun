@@ -880,7 +880,7 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         // voice + screen-action loop. It keeps one AGY conversation across turns,
         // so the assistant remembers what it already did on screen. Provider keys
         // and the built-in OpenCode engine stay as fallbacks when AGY is signed out.
-        callAntigravityBridge(prompt)?.let { return it }
+        withTimeoutOrNull(8_000L) { callAntigravityBridge(prompt) }?.let { return it }
 
         val vault = VaultRepository(this)
         val preferred = DynamicIslandPrefs.getApiProvider(this)
@@ -902,8 +902,8 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
             }
             if (!result.isNullOrBlank()) return result.trim()
         }
-        // Built-in OpenCode engine is the last resort.
-        return callOpenCodeBridge(prompt)
+        // Built-in OpenCode engine is the last resort, also time-boxed.
+        return withTimeoutOrNull(12_000L) { callOpenCodeBridge(prompt) }
     }
 
     private fun callAntigravityBridge(prompt: String): String? = runCatching {
@@ -924,8 +924,8 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
             "Reply naturally and concisely in 1-2 short spoken sentences in the user's language (Hindi/Hinglish/English): $prompt"
         val conn = (URL("${BridgeProcessManager.BASE_URL}/api/agy/prompt").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 5000
-            readTimeout = 38000
+            connectTimeout = 3000
+            readTimeout = 7000
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
             bridge.applyAuth(this)
@@ -1084,7 +1084,9 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                 else -> "alloy"
             }
             serviceScope.launch {
-                val audioFile = withContext(Dispatchers.IO) { synthesizeOpenAiSpeech(openAiKey, openAiVoice, text) }
+                val audioFile = withTimeoutOrNull(10_000L) {
+                    withContext(Dispatchers.IO) { synthesizeOpenAiSpeech(openAiKey, openAiVoice, text) }
+                }
                 if (audioFile != null) {
                     runCatching {
                         mediaPlayer?.stop()
@@ -1154,8 +1156,8 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("Authorization", "Bearer $apiKey")
-                    connectTimeout = 8000
-                    readTimeout = 15000
+                    connectTimeout = 4000
+                    readTimeout = 7000
                     doOutput = true
                 }
                 val body = JSONObject().apply {

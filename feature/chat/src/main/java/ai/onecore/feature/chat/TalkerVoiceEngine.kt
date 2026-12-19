@@ -14,6 +14,7 @@ import android.media.MediaPlayer
 import android.view.View
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -21,6 +22,11 @@ import java.io.FileOutputStream
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+
+/** Voice turns must stay snappy: a coding-agent reply can otherwise take 30+ s. */
+private const val AGY_VOICE_TIMEOUT_MS = 7_000L
+private const val FAST_VOICE_TIMEOUT_MS = 7_000L
+private const val OPENCODE_VOICE_TIMEOUT_MS = 10_000L
 
 internal data class TalkerTurn(
     val isUser: Boolean,
@@ -75,13 +81,17 @@ internal suspend fun queryTalkerAssistant(
         appendLine("\nUser just said: $userSpeech")
     }
 
-    // Use the full power of the Google account signed in to Antigravity first;
-    // API keys and the built-in OpenCode engine are only fallbacks.
-    val raw = callAgyTalker(bridge, fullPrompt)
-        ?: vault.getToken("gemini")?.let { callGeminiTalker(it, fullPrompt) }
-        ?: vault.getToken("openai")?.let { callOpenAiTalker(it, fullPrompt) }
-        ?: callOpenCodeTalker(bridge, vault, fullPrompt)
-        ?: "Samajh gaya. Bolo kya final task chat mein bhejna hai?"
+    // Use the full power of the Google account signed in to Antigravity first,
+    // but time-box every brain so a slow agent turn never freezes voice chat.
+    val raw = withTimeoutOrNull(AGY_VOICE_TIMEOUT_MS) { callAgyTalker(bridge, fullPrompt) }
+        ?: vault.getToken("gemini")?.let { key ->
+            withTimeoutOrNull(FAST_VOICE_TIMEOUT_MS) { callGeminiTalker(key, fullPrompt) }
+        }
+        ?: vault.getToken("openai")?.let { key ->
+            withTimeoutOrNull(FAST_VOICE_TIMEOUT_MS) { callOpenAiTalker(key, fullPrompt) }
+        }
+        ?: withTimeoutOrNull(OPENCODE_VOICE_TIMEOUT_MS) { callOpenCodeTalker(bridge, vault, fullPrompt) }
+        ?: "Samajh gaya, abhi jawab slow aa raha hai — ek second baad phir bolo."
 
     parseTalkerResponse(raw)
 }
@@ -116,7 +126,7 @@ private fun callAgyTalker(bridge: BridgeProcessManager, prompt: String): String?
     bridge.ensureStarted()
     val acctConn = (URL("${BridgeProcessManager.BASE_URL}/api/agy/accounts").openConnection() as HttpURLConnection).apply {
         connectTimeout = 3000
-        readTimeout = 4000
+        readTimeout = 2500
         bridge.applyAuth(this)
     }
     val acctJson = JSONObject(acctConn.inputStream.bufferedReader().use { it.readText() })
@@ -126,8 +136,8 @@ private fun callAgyTalker(bridge: BridgeProcessManager, prompt: String): String?
 
     val conn = (URL("${BridgeProcessManager.BASE_URL}/api/agy/prompt").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
-        connectTimeout = 5000
-        readTimeout = 30000
+        connectTimeout = 3000
+        readTimeout = 6500
         doOutput = true
         setRequestProperty("Content-Type", "application/json")
         bridge.applyAuth(this)
@@ -159,8 +169,8 @@ private fun callGeminiTalker(apiKey: String, prompt: String): String? = runCatch
     val conn = (url.openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         setRequestProperty("Content-Type", "application/json")
-        connectTimeout = 8000
-        readTimeout = 15000
+        connectTimeout = 4000
+        readTimeout = 6500
         doOutput = true
     }
     OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
@@ -181,8 +191,8 @@ private fun callOpenAiTalker(apiKey: String, prompt: String): String? = runCatch
         requestMethod = "POST"
         setRequestProperty("Content-Type", "application/json")
         setRequestProperty("Authorization", "Bearer $apiKey")
-        connectTimeout = 8000
-        readTimeout = 15000
+        connectTimeout = 4000
+        readTimeout = 6500
         doOutput = true
     }
     val body = JSONObject()
@@ -243,8 +253,8 @@ internal suspend fun synthesizeNeuralSpeechFile(
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Authorization", "Bearer $openAiKey")
-                connectTimeout = 8000
-                readTimeout = 15000
+                connectTimeout = 4000
+                readTimeout = 7000
                 doOutput = true
             }
             val body = JSONObject().apply {
