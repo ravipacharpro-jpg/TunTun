@@ -47,7 +47,9 @@ class ChatHistoryRepository(context: Context) {
             val out = ArrayList<ChatMessage>(arr.length())
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val agent = AgentKind.entries.firstOrNull { it.id == o.optString("agent") } ?: AgentKind.OPENCODE
+                val agentId = o.optString("agent")
+                if (agentId == "venice") continue // removed agent: do not misattribute old messages to OpenCode
+                val agent = AgentKind.entries.firstOrNull { it.id == agentId } ?: AgentKind.OPENCODE
                 val stepsArr = o.optJSONArray("steps")
                 val steps = buildList {
                     if (stepsArr != null) {
@@ -301,7 +303,9 @@ class ChatHistoryRepository(context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    val agent = AgentKind.entries.firstOrNull { it.id == o.optString("agent") } ?: AgentKind.OPENCODE
+                    val agentId = o.optString("agent")
+                    if (agentId == "venice") continue // removed agent: hide old Venice sessions
+                    val agent = AgentKind.entries.firstOrNull { it.id == agentId } ?: AgentKind.OPENCODE
                     val id = o.optString("id")
                     if (id.isBlank()) continue
                     add(

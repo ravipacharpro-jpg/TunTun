@@ -473,6 +473,12 @@ fun TunTunChatScreen(
     }
 
     val uiPrefs = remember(context) { context.getSharedPreferences("onecore_ui", android.content.Context.MODE_PRIVATE) }
+    // Drop the removed Venice agent's leftover preference so it cannot resurface.
+    LaunchedEffect(Unit) {
+        if (uiPrefs.contains("venice_terminal_always_on")) {
+            uiPrefs.edit().remove("venice_terminal_always_on").apply()
+        }
+    }
     var chatFontScale by remember { mutableFloatStateOf(uiPrefs.getFloat("font_scale", 1.0f)) }
     var themeMode by remember { mutableStateOf(uiPrefs.getString("theme_mode", "default") ?: "default") }
     var selectedVoiceName by remember { mutableStateOf(uiPrefs.getString("tts_voice_name", "") ?: "") }
@@ -481,10 +487,6 @@ fun TunTunChatScreen(
     var pendingVoiceSend by remember { mutableStateOf(false) }
     val tabStates = remember { androidx.compose.runtime.mutableStateMapOf<String, AgentTabState>() }
     val bridgeAuthCache = remember { androidx.compose.runtime.mutableStateMapOf<AgentKind, BridgeAuthStatus>() }
-    val veniceController = remember { VeniceBridgeController() }
-    var veniceMounted by remember { mutableStateOf(false) }
-    var veniceAlwaysOn by remember { mutableStateOf(uiPrefs.getBoolean(PREF_VENICE_ALWAYS_ON, false)) }
-    var venicePendingCmd by remember { mutableStateOf<String?>(null) }
     var voiceCallActive by remember { mutableStateOf(false) }
     var talkerThinking by remember { mutableStateOf(false) }
     var talkerSpeaking by remember { mutableStateOf(false) }
@@ -501,7 +503,6 @@ fun TunTunChatScreen(
             val m = custom.defaultModel.ifBlank { custom.models.firstOrNull().orEmpty() }
             return if (m.isNotBlank()) ModelOption("custom:${custom.id}", m, m, isFree = true, supportsReasoning = false) else null
         }
-        if (kind == AgentKind.VENICE) return null
         val suffix = if (kind == AgentKind.OPENCODE) "" else "_${kind.id}"
         val savedPid = uiPrefs.getString("sel_model_provider$suffix", null) ?: return null
         if (savedPid.startsWith("custom:")) return null
@@ -1081,11 +1082,6 @@ fun TunTunChatScreen(
                 forAgent == AgentKind.ANTIGRAVITY -> {
                     targetTab.availableModels = fetchAgyModels(context)
                 }
-                forAgent == AgentKind.VENICE -> {
-                    targetTab.availableModels = listOf(
-                        ModelOption("venice", "venice-agent", "Venice Agent (No Login)", isFree = true, supportsReasoning = false),
-                    )
-                }
                 else -> {
                     val m = BridgeCatalog.fetchOpenCodeModels(bridge)
                     if (m.isNotEmpty()) {
@@ -1195,94 +1191,6 @@ fun TunTunChatScreen(
         }
     }
 
-    fun runVeniceCommandAndContinue(cmd: String) {
-        val vTab = getOrCreateTab(AgentKind.VENICE, null)
-        val step = AgentStep(title = cmd.lines().firstOrNull()?.take(72) ?: cmd, detail = "Running in TunTun terminal...", state = TaskStepState.RUNNING)
-        vTab.liveSteps.add(step)
-        vTab.isRunning = true
-        scope.launch {
-            val resultText = withContext(Dispatchers.IO) {
-                runVeniceTerminalCommand(context, bridge, vault, cmd)
-            }
-            val idx = vTab.liveSteps.indexOfFirst { it.id == step.id }
-            val doneStep = step.copy(
-                state = TaskStepState.COMPLETED,
-                detail = "$ $cmd\n\n$resultText",
-            )
-            if (idx >= 0) vTab.liveSteps[idx] = doneStep else vTab.liveSteps.add(doneStep)
-            resolvedHistoryRepo.saveSession(vTab.currentSessionId, AgentKind.VENICE, vTab.messages.toList())
-            veniceController.sendPrompt("[Terminal Output]\n```text\n$resultText\n```", includeToolPreamble = false)
-        }
-    }
-
-    var onDrainVeniceQueue by remember { mutableStateOf<((AgentTabState) -> Unit)?>(null) }
-    LaunchedEffect(veniceController) {
-        veniceController.onDeltaCallback = { delta ->
-            val vTab = getOrCreateTab(AgentKind.VENICE, null)
-            val incoming = delta.trim()
-            val current = vTab.streamingText.trim()
-            if (incoming.isNotBlank() && (current.isBlank() || incoming.startsWith(current) || incoming.length >= current.length)) {
-                vTab.streamingText = incoming
-            }
-        }
-        veniceController.onCompleteCallback = { finalText ->
-            val vTab = getOrCreateTab(AgentKind.VENICE, null)
-            val cleanFinal = finalText.trim()
-            if (cleanFinal.isNotBlank()) {
-                val trackedSteps = vTab.liveSteps.toList()
-                vTab.liveSteps.clear()
-                vTab.streamingText = ""
-                vTab.displayedStreamText = ""
-                val alreadyAdded = vTab.messages.lastOrNull()?.let { !it.isUser && it.text.trim() == cleanFinal } == true
-                if (!alreadyAdded) {
-                    vTab.messages.add(
-                        ChatMessage(
-                            isUser = false,
-                            agent = AgentKind.VENICE,
-                            text = cleanFinal,
-                            steps = trackedSteps,
-                        )
-                    )
-                }
-                vTab.isRunning = false
-                scope.launch {
-                    resolvedHistoryRepo.saveSession(vTab.currentSessionId, AgentKind.VENICE, vTab.messages.toList())
-                }
-                val cmd = extractShellCommandFromReply(cleanFinal)
-                if (cmd != null) {
-                    if (veniceAlwaysOn) {
-                        runVeniceCommandAndContinue(cmd)
-                    } else {
-                        venicePendingCmd = cmd
-                    }
-                } else if (vTab.queuedPrompts.isNotEmpty()) {
-                    onDrainVeniceQueue?.invoke(vTab)
-                }
-            } else {
-                vTab.isRunning = false
-                if (vTab.queuedPrompts.isNotEmpty()) {
-                    onDrainVeniceQueue?.invoke(vTab)
-                }
-            }
-        }
-        veniceController.onErrorCallback = { errMsg ->
-            val vTab = getOrCreateTab(AgentKind.VENICE, null)
-            vTab.isRunning = false
-            vTab.streamingText = ""
-            vTab.displayedStreamText = ""
-            vTab.runError = errMsg
-            if (vTab.queuedPrompts.isNotEmpty()) {
-                onDrainVeniceQueue?.invoke(vTab)
-            }
-        }
-    }
-
-    LaunchedEffect(activeAgent, activeCustomAgent) {
-        if (activeAgent == AgentKind.VENICE && activeCustomAgent == null) {
-            veniceMounted = true
-        }
-    }
-
     fun startNewChat(targetTab: AgentTabState = currentTab) {
         targetTab.activeRunJob?.cancel()
         targetTab.activeRunJob = null
@@ -1305,10 +1213,6 @@ fun TunTunChatScreen(
         targetTab.retryPrompt = null
         targetTab.imageGenProgress = null
         targetTab.currentSessionId = resolvedHistoryRepo.newSessionId()
-        if (activeAgent == AgentKind.VENICE && activeCustomAgent == null) {
-            venicePendingCmd = null
-            veniceController.resetSession()
-        }
     }
 
     fun openSavedSession(session: ChatSessionSummary) {
@@ -1352,11 +1256,7 @@ fun TunTunChatScreen(
         targetTab.queuedPrompts.clear()
         targetTab.activeRunJob?.cancel()
         targetTab.activeRunJob = null
-        if (targetAgent == AgentKind.VENICE) {
-            veniceController.stopGeneration()
-        } else {
-            orchestrator.abortSession(targetTab.activeRemoteSessionId)
-        }
+        orchestrator.abortSession(targetTab.activeRemoteSessionId)
         targetTab.activeRemoteSessionId = null
         if (targetTab.streamingText.isNotBlank() || targetTab.liveSegments.isNotEmpty()) {
             targetTab.messages.add(
@@ -1483,11 +1383,6 @@ fun TunTunChatScreen(
                     "[Background memory from past chats:\n${recalled.joinToString("\n")}\n]\n\n$promptToAgent"
                 } else {
                     promptToAgent
-                }
-                if (runAgent == AgentKind.VENICE && runCustomAgent == null) {
-                    veniceMounted = true
-                    veniceController.sendPrompt(effectivePrompt)
-                    return@launch
                 }
                 val activeFlow = if (runCustomAgent != null) {
                     customAgentManager.runPrompt(runCustomAgent, effectivePrompt, runModel, agentMode) { vault.getToken(it) }
@@ -1626,11 +1521,9 @@ fun TunTunChatScreen(
                 }
             } finally {
                 TunTunAgentService.start(context, "OpenCode Workspace active")
-                if (runAgent != AgentKind.VENICE) {
-                    runTab.liveSteps.clear()
-                    runTab.liveSegments.clear()
-                    runTab.isRunning = false
-                }
+                runTab.liveSteps.clear()
+                runTab.liveSegments.clear()
+                runTab.isRunning = false
                 runTab.imageGenProgress = null
                 runTab.activeRemoteSessionId = null
                 if (runTab.queuedPrompts.isNotEmpty()) {
@@ -1649,22 +1542,6 @@ fun TunTunChatScreen(
             }
         }
     }
-    onDrainVeniceQueue = { vTab ->
-        if (vTab.queuedPrompts.isNotEmpty()) {
-            val next = vTab.queuedPrompts.removeAt(0)
-            dispatchPrompt(
-                next.first,
-                next.second,
-                next.third,
-                bypassLimitedCheck = true,
-                alreadyAddedToChat = false,
-                targetTab = vTab,
-                targetAgent = AgentKind.VENICE,
-                targetCustomAgent = null,
-            )
-        }
-    }
-
     fun showToast(message: String) {
         android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
     }
@@ -2494,62 +2371,6 @@ fun TunTunChatScreen(
                             }
                         }
                     }
-                    if (activeAgent == AgentKind.VENICE && activeCustomAgent == null) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                            shape = TunTunTokens.Radii.Card,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (veniceAlwaysOn) "Terminal Auto-Run: Always On" else "Terminal: Ask Permission",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = when {
-                                            veniceController.hasInputBox -> "Venice Agent ready (no login)"
-                                            veniceController.isPageReady -> "Tap Web if gate/check needed"
-                                            else -> "Connecting Venice Agent..."
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    TextButton(
-                                        onClick = {
-                                            venicePendingCmd = null
-                                            startNewChat()
-                                            veniceController.resetGuestSession()
-                                            showToast("Venice guest session reset")
-                                        },
-                                    ) {
-                                        Text("Reset", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    TextButton(
-                                        onClick = { veniceController.showRawWeb = !veniceController.showRawWeb },
-                                    ) {
-                                        Text(if (veniceController.showRawWeb) "Hide" else "Web", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    Text("Always", style = MaterialTheme.typography.labelSmall)
-                                    androidx.compose.material3.Switch(
-                                        checked = veniceAlwaysOn,
-                                        onCheckedChange = { checked ->
-                                            veniceAlwaysOn = checked
-                                            uiPrefs.edit().putBoolean(PREF_VENICE_ALWAYS_ON, checked).apply()
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
                     TunTunComposer(
                         value = input,
                         onValueChange = { newVal ->
@@ -2616,9 +2437,6 @@ fun TunTunChatScreen(
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                if (veniceMounted) {
-                    VeniceHeadlessHost(veniceController)
-                }
                 if (messages.isEmpty()) {
                     val linuxState = moduleInfos.firstOrNull { it.module == ManagedModuleId.LINUX_ENV }?.state
                         ?: ModuleInstallState.NotInstalled
@@ -3423,52 +3241,6 @@ fun TunTunChatScreen(
         )
     }
 
-    venicePendingCmd?.let { cmd ->
-        AlertDialog(
-            onDismissRequest = { venicePendingCmd = null },
-            title = { Text("Allow Venice to run command?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Venice wants to run this command in TunTun terminal:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Surface(
-                        shape = TunTunTokens.Radii.Card,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = cmd,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-                            modifier = Modifier.padding(10.dp),
-                            maxLines = 8,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = {
-                        veniceAlwaysOn = true
-                        uiPrefs.edit().putBoolean(PREF_VENICE_ALWAYS_ON, true).apply()
-                        venicePendingCmd = null
-                        runVeniceCommandAndContinue(cmd)
-                    }) { Text("Always On") }
-                    Button(onClick = {
-                        venicePendingCmd = null
-                        runVeniceCommandAndContinue(cmd)
-                    }) { Text("Allow once") }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { venicePendingCmd = null }) { Text("Deny") }
-            },
-        )
-    }
-
     pendingTokenRemoval?.let { (provider, accountLabel) ->
         AlertDialog(
             onDismissRequest = { pendingTokenRemoval = null },
@@ -3550,8 +3322,6 @@ private fun TunTunTopBar(
                                 text = if (activeCustomAgent != null) {
                                     selectedModel?.takeIf { it.providerId == "custom:${activeCustomAgent.id}" }?.displayName
                                         ?: activeCustomAgent.defaultModel.ifBlank { activeCustomAgent.displayName }
-                                } else if (activeAgent == AgentKind.VENICE) {
-                                    "Venice Agent (No Login)"
                                 } else if (activeAgent.supportsLocalBridgeOAuth()) {
                                     selectedModel?.takeIf { it.providerId == activeAgent.id }?.displayName
                                         ?: "${activeAgent.displayName} (Default)"
@@ -3671,7 +3441,7 @@ private fun TunTunTopBar(
                         .padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.ANTIGRAVITY, AgentKind.VENICE).forEach { kind ->
+                    listOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.ANTIGRAVITY).forEach { kind ->
                         val selected = activeAgent == kind
                         Surface(
                             onClick = { onSelectAgent(kind) },

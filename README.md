@@ -61,7 +61,7 @@ TunTun Android App (Jetpack Compose)
 
 ## Building
 
-TunTun builds cleanly with Gradle or via the included GitHub Actions CI workflow (`.github/workflows/ci.yml`):
+TunTun builds cleanly with Gradle or via the included GitHub Actions CI workflow (`.github/workflows/tuntun-ci.yml`):
 
 ```bash
 ./gradlew :app:assembleDebug

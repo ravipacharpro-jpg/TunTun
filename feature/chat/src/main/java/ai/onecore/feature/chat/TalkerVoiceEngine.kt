@@ -62,11 +62,11 @@ internal suspend fun queryTalkerAssistant(
 
     val fullPrompt = buildString {
         appendLine("You are TunTun Live Voice Assistant (Talker mode), talking naturally like a helpful human friend in Hindi/Hinglish/English (matching the user's language).")
-        appendLine("Current active chat tab: ${activeAgent.displayName} (${activeAgent.id}). Available tabs: opencode, codex, antigravity, venice.")
+        appendLine("Current active chat tab: ${activeAgent.displayName} (${activeAgent.id}). Available tabs: opencode, codex, antigravity.")
         appendLine("RULES:")
         appendLine("1. Discuss with the user FIRST in 1-2 short natural spoken sentences. Do NOT send raw half-baked thoughts to the coding chat.")
         appendLine("2. Only when the user confirms or clearly asks to execute/send a task (e.g. 'bhej do', 'karo', 'OpenCode mein ye karwa', 'Antigravity pe run kar', 'send it'), output ONE clean complete prompt inside [[SEND_TASK:...]] at the very end.")
-        appendLine("3. If the user asks to run it in another tab (e.g. OpenCode, Codex, Antigravity, Venice), also add [[SWITCH_AGENT:opencode]] (or codex/antigravity/venice) right before [[SEND_TASK:...]].")
+        appendLine("3. If the user asks to run it in another tab (e.g. OpenCode, Codex, Antigravity), also add [[SWITCH_AGENT:opencode]] (or codex/antigravity) right before [[SEND_TASK:...]].")
         appendLine("4. Never output markdown code blocks or long lists in your spoken reply.")
         if (historyBlock.isNotBlank()) {
             appendLine("\nRecent voice conversation:")
