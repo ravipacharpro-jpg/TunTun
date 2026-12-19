@@ -962,6 +962,14 @@ fun TunTunChatScreen(
         }
     }
 
+    fun sendTalkerTask(task: String, target: AgentKind) {
+        if (target != activeAgent || activeCustomAgent != null) {
+            onSwitchAgentForTalker?.invoke(target, null)
+        }
+        input = TextFieldValue(task, TextRange(task.length))
+        pendingVoiceSend = true
+    }
+
     fun speakTalkerReply(rawText: String) {
         val clean = rawText
             .replace(Regex("```[\\s\\S]*?```"), " code snippet ")
@@ -1064,14 +1072,6 @@ fun TunTunChatScreen(
                 }
             }
         }
-    }
-
-    fun sendTalkerTask(task: String, target: AgentKind) {
-        if (target != activeAgent || activeCustomAgent != null) {
-            onSwitchAgentForTalker?.invoke(target, null)
-        }
-        input = TextFieldValue(task, TextRange(task.length))
-        pendingVoiceSend = true
     }
 
     onVoiceCallSpeechResult = { spoken -> handleTalkerSpoken(spoken) }
