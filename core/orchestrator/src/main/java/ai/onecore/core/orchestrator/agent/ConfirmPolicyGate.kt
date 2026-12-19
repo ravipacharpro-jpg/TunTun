@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 package ai.onecore.core.orchestrator.agent
 
-import com.phoneuse.risk.RiskCategory
+import ai.onecore.core.orchestrator.agent.RiskCategory
 
 /**
  * The confirmations Settings "메시지 보내기 전 확인" can switch off: SEND (messages, mail, posts) and CHANGE (alarm,

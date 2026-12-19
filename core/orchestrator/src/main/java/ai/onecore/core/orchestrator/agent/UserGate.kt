@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 package ai.onecore.core.orchestrator.agent
 
-import com.phoneuse.risk.RiskCategory
+import ai.onecore.core.orchestrator.agent.RiskCategory
 
 interface UserGate {
     suspend fun confirm(category: RiskCategory, summary: String): Boolean
