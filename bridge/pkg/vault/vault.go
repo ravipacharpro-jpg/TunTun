@@ -29,7 +29,7 @@ type CapabilityManifest struct {
 	Tools       []string         `json:"tools"`
 }
 
-// TokenRequest triggers a Manus-style in-app overlay sheet for the user to paste a credential.
+// TokenRequest triggers an in-app overlay sheet for the user to paste a credential.
 type TokenRequest struct {
 	RequestID  string   `json:"request_id"`
 	Provider   string   `json:"provider"`

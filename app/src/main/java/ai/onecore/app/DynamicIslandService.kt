@@ -20,11 +20,9 @@ import android.media.AudioRecordingConfiguration
 import android.media.MediaPlayer
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -38,7 +36,6 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -295,11 +292,6 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
         } else {
             startForeground(4109, notif)
         }
-    }
-
-    private fun getStatusBarHeight(): Int {
-        val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (resId > 0) resources.getDimensionPixelSize(resId) else dp(32)
     }
 
     private fun attachOverlayIfPermitted() {
@@ -1225,10 +1217,6 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
             style = Paint.Style.STROKE
             strokeWidth = dpF(1.1f)
         }
-        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#30D158")
-            style = Paint.Style.FILL
-        }
         private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             strokeCap = Paint.Cap.ROUND
             strokeWidth = dpF(2.6f)
@@ -1237,11 +1225,6 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
             color = Color.WHITE
             textSize = dpF(13f)
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#A1A6B3")
-            textSize = dpF(11.5f)
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
 
         private val rect = RectF()
@@ -1614,30 +1597,6 @@ class DynamicIslandService : Service(), TextToSpeech.OnInitListener {
             }
         }
 
-        private fun drawMiniBars(canvas: Canvas, startX: Float, centerY: Float, count: Int, amp: Float) {
-            wavePaint.shader = null
-            wavePaint.color = Color.parseColor("#64D2FF")
-            val spacing = dpF(5f)
-            for (i in 0 until count) {
-                val h = dpF(5f + (i % 2) * 4f * amp)
-                val x = startX + i * spacing
-                canvas.drawLine(x, centerY - h, x, centerY + h, wavePaint)
-            }
-        }
-
-        private fun drawWaveBars(canvas: Canvas, startX: Float, centerY: Float, count: Int, amp: Float) {
-            wavePaint.shader = LinearGradient(
-                startX, centerY - dpF(14f), startX + count * dpF(6f), centerY + dpF(14f),
-                Color.parseColor("#0A84FF"), Color.parseColor("#BF5AF2"), Shader.TileMode.CLAMP
-            )
-            val spacing = dpF(6f)
-            for (i in 0 until count) {
-                val dynamic = abs(sin((wavePhase + i * 0.85f).toDouble())).toFloat()
-                val halfH = dpF(4f + 12f * amp * dynamic)
-                val x = startX + i * spacing
-                canvas.drawLine(x, centerY - halfH, x, centerY + halfH, wavePaint)
-            }
-        }
     }
 
     companion object {

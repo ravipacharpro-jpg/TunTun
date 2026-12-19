@@ -97,8 +97,6 @@ class VaultRepository(private val context: Context) {
         }
     }
 
-    fun hasToken(provider: String): Boolean = !prefs?.getString("tok_$provider", null).isNullOrBlank()
-
     fun getToken(provider: String): String? = prefs?.getString("tok_$provider", null)?.takeIf { it.isNotBlank() }
 
     private fun emptyManifest(): CapabilityManifest = CapabilityManifest(

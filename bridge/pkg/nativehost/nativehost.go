@@ -27,9 +27,6 @@ import (
 	"time"
 )
 
-// HostName is the native messaging host name the extension connects to.
-const HostName = "com.antigem.browser_bridge"
-
 // Version of the host protocol (sent in host_status / host_hello).
 const Version = 1
 

@@ -31,7 +31,6 @@ import ai.onecore.core.orchestrator.PendingPermission
 import ai.onecore.core.orchestrator.PendingQuestion
 import ai.onecore.core.orchestrator.QuestionOption
 import ai.onecore.core.orchestrator.TaskStepState
-import ai.onecore.core.vault.CapabilityManifest
 import ai.onecore.core.vault.GitHubSignInSheet
 import ai.onecore.core.vault.TokenRequestPayload
 import ai.onecore.core.vault.TokenRequestSheet
@@ -129,7 +128,6 @@ import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
@@ -184,7 +182,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -3327,7 +3324,7 @@ private fun TunTunTopBar(
                                         ?: "${activeAgent.displayName} (Default)"
                                 } else {
                                     selectedModel?.takeIf { !it.providerId.startsWith("custom:") && it.providerId != "codex" && it.providerId != "antigravity" }?.displayName
-                                        ?: "Big Pickle (Default)"
+                                        ?: "${activeAgent.displayName} (Default)"
                                 },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
@@ -4532,99 +4529,6 @@ private fun AgentStepCard(step: AgentStep, isLive: Boolean = false) {
                         text = if (!step.diff.isNullOrBlank()) "Copy diff" else "Copy output",
                         style = MaterialTheme.typography.labelSmall,
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ManusTaskTimelineCard(steps: List<AgentStep>, initiallyExpanded: Boolean, isLive: Boolean = false) {
-    var expanded by remember { mutableStateOf(initiallyExpanded) }
-    val latest = steps.lastOrNull()
-    val latestKey = "${latest?.title.orEmpty()} ${latest?.detail.orEmpty()}".lowercase()
-    val statusLabel = when {
-        listOf("think", "reason").any { latestKey.contains(it) } ->
-            if (isLive) "Thinking..." else "Thought process"
-        listOf("read", "glob", "grep", "list", "inspect").any { latestKey.contains(it) } ->
-            if (isLive) "Analyzing..." else "Analyzed files"
-        listOf("edit", "write", "patch", "create").any { latestKey.contains(it) } ->
-            if (isLive) "Editing..." else "Edited files"
-        listOf("bash", "shell", "command", "exec", "run").any { latestKey.contains(it) } ->
-            if (isLive) "Running command..." else "Executed commands"
-        listOf("fetch", "search", "obscura", "web", "http").any { latestKey.contains(it) } ->
-            if (isLive) "Browsing..." else "Researched web"
-        else -> if (isLive) "Working..." else "Completed actions"
-    }
-    Surface(
-        shape = TunTunTokens.Radii.Card,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { expanded = !expanded },
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (isLive) {
-                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                }
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
-            }
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically(animationSpec = TunTunTokens.Motion.snappySpring()),
-                exit = shrinkVertically(animationSpec = TunTunTokens.Motion.snappySpring()),
-            ) {
-                Column(modifier = Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    steps.forEach { step ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                            when (step.state) {
-                                TaskStepState.RUNNING -> {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.padding(top = 3.dp).size(12.dp),
-                                        strokeWidth = 1.8.dp,
-                                    )
-                                }
-                                TaskStepState.FAILED -> {
-                                    Icon(
-                                        Icons.Rounded.Close,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.padding(top = 2.dp).size(14.dp),
-                                    )
-                                }
-                                TaskStepState.COMPLETED -> {
-                                    Icon(
-                                        Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(top = 2.dp).size(14.dp),
-                                    )
-                                }
-                            }
-                            Column {
-                                Text(step.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = step.detail,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = if ('\n' in step.detail) androidx.compose.ui.text.font.FontFamily.Monospace else androidx.compose.ui.text.font.FontFamily.Default,
-                                    ),
-                                    color = if (step.state == TaskStepState.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 8,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }

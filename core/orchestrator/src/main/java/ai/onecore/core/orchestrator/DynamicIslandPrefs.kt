@@ -68,11 +68,6 @@ object DynamicIslandPrefs {
     fun getVoiceGender(context: Context): String =
         prefs(context).getString(KEY_VOICE_GENDER, "female") ?: "female"
 
-    fun setVoiceGender(context: Context, gender: String) {
-        val norm = if (gender.equals("male", ignoreCase = true)) "male" else "female"
-        prefs(context).edit().putString(KEY_VOICE_GENDER, norm).apply()
-    }
-
     fun getVoicePreset(context: Context): String =
         prefs(context).getString(KEY_VOICE_PRESET, "nova") ?: "nova"
 

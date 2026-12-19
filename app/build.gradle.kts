@@ -99,7 +99,6 @@ dependencies {
     implementation(project(":core:orchestrator"))
     implementation(project(":feature:chat"))
     implementation(project(":feature:browser"))
-    implementation(project(":feature:terminal"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)

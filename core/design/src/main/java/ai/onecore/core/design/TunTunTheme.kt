@@ -17,7 +17,6 @@ object TunTunTokens {
     object Colors {
         val Charcoal = Color(0xFF252C36)
         val Mint = Color(0xFF5CE09A)
-        val MintMuted = Color(0xFF2B6F4D)
         val DarkBg = Color(0xFF111317)
         val DarkSurface = Color(0xFF1A1D24)
         val DarkCard = Color(0xFF222630)
@@ -32,7 +31,6 @@ object TunTunTokens {
     }
 
     object Radii {
-        val Squircle = RoundedCornerShape(20.dp)
         val Card = RoundedCornerShape(16.dp)
         val Input = RoundedCornerShape(24.dp)
         val Pill = RoundedCornerShape(999.dp)
@@ -45,10 +43,6 @@ object TunTunTokens {
             stiffness = Spring.StiffnessMediumLow,
         )
 
-        fun <T> sheetSpring() = spring<T>(
-            dampingRatio = 0.86f,
-            stiffness = Spring.StiffnessMediumLow,
-        )
     }
 }
 

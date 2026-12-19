@@ -20,7 +20,6 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     api(libs.androidx.ui)
     api(libs.androidx.ui.graphics)
-    api(libs.androidx.ui.tooling.preview)
     api(libs.androidx.material3)
     api(libs.androidx.material.icons.extended)
 }

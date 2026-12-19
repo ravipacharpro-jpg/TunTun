@@ -94,7 +94,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -698,7 +697,6 @@ fun SettingsSheet(
                     var islandEnabled by remember { mutableStateOf(DynamicIslandPrefs.isEnabled(context)) }
                     var handsFreeWake by remember { mutableStateOf(DynamicIslandPrefs.isHandsFreeWakeWord(context)) }
                     var wakeWordDraft by remember { mutableStateOf(DynamicIslandPrefs.getWakeWord(context)) }
-                    var voiceGender by remember { mutableStateOf(DynamicIslandPrefs.getVoiceGender(context)) }
                     var islandApi by remember { mutableStateOf(DynamicIslandPrefs.getApiProvider(context)) }
                     var hasOverlayPerm by remember { mutableStateOf(DynamicIslandPrefs.hasOverlayPermission(context)) }
                     var accessibilityOn by remember { mutableStateOf(TunTunAccessibilityService.isEnabled()) }

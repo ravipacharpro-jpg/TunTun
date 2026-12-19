@@ -19,48 +19,7 @@ internal data class BridgeAuthStatus(
     val cliInstalled: Boolean = false,
     val signedIn: Boolean = false,
     val accountEmail: String = "",
-    val statusDetail: String = "",
 )
-
-/**
- * Legacy helper kept only for any persisted labels; real auth state comes from the Go bridge.
- */
-internal object CloudAgentAccountStore {
-    private const val PREFS = "tuntun_cloud_accounts"
-
-    fun listAccounts(context: Context, agentKey: String): List<String> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString("accounts_$agentKey", null) ?: return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
-        }.getOrDefault(emptyList())
-    }
-
-    fun activeAccount(context: Context, agentKey: String): String {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val active = prefs.getString("active_$agentKey", "").orEmpty()
-        return active.ifBlank { listAccounts(context, agentKey).firstOrNull().orEmpty() }
-    }
-
-    fun addOrSelectAccount(context: Context, agentKey: String, label: String) {
-        val clean = label.trim()
-        if (clean.isBlank()) return
-        val current = listAccounts(context, agentKey).toMutableList()
-        if (!current.any { it.equals(clean, ignoreCase = true) }) current.add(clean)
-        val arr = JSONArray().apply { current.forEach { put(it) } }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("accounts_$agentKey", arr.toString())
-            .putString("active_$agentKey", clean)
-            .apply()
-    }
-
-    fun switchAccount(context: Context, agentKey: String, label: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("active_$agentKey", label)
-            .apply()
-    }
-}
 
 internal fun AgentKind.supportsLocalBridgeOAuth(): Boolean = when (this) {
     AgentKind.ANTIGRAVITY,
@@ -125,11 +84,6 @@ internal suspend fun fetchBridgeAuthStatus(context: Context, kind: AgentKind): B
                 cliInstalled = installed,
                 signedIn = loggedIn,
                 accountEmail = email,
-                statusDetail = when {
-                    loggedIn && email.isNotBlank() -> email
-                    installed -> "Ready for Google Sign-In"
-                    else -> "Sign in to set up Antigravity"
-                },
             )
         }
         AgentKind.CODEX -> {
@@ -165,52 +119,10 @@ internal suspend fun fetchBridgeAuthStatus(context: Context, kind: AgentKind): B
                 cliInstalled = installed,
                 signedIn = loggedIn,
                 accountEmail = email,
-                statusDetail = when {
-                    loggedIn && email.isNotBlank() -> email
-                    installed -> "Ready for OpenAI Sign-In"
-                    else -> "Sign in to set up Codex"
-                },
             )
         }
         else -> BridgeAuthStatus()
     }
-}
-
-/**
- * Real saved Antigravity accounts from the bridge (`/api/agy/accounts` -> `accounts[]`),
- * with the live signed-in email first. Used by Settings so "Switch account" lists what
- * the bridge can actually switch to instead of stale local prefs.
- */
-internal suspend fun fetchBridgeAgyAccounts(context: Context): List<String> = withContext(Dispatchers.IO) {
-    val bridgeAuth = BridgeProcessManager(context)
-    val res = bridgeGet(bridgeAuth, "/api/agy/accounts") ?: return@withContext emptyList()
-    val currentEmail = res.optJSONObject("current")?.optString("email", "").orEmpty()
-    val emails = LinkedHashSet<String>()
-    if (currentEmail.isNotBlank()) emails.add(currentEmail)
-    val arr = res.optJSONArray("accounts") ?: JSONArray()
-    for (i in 0 until arr.length()) {
-        val e = arr.optJSONObject(i)?.optString("email", "").orEmpty()
-        if (e.isNotBlank()) emails.add(e)
-    }
-    emails.toList()
-}
-
-/**
- * Switches the live Antigravity login to a saved account via the bridge
- * (`POST /api/agy/accounts/switch`) instead of opening a fresh OAuth flow.
- * Returns true when the bridge reports success.
- */
-internal suspend fun switchBridgeAgyAccount(context: Context, email: String): Boolean = withContext(Dispatchers.IO) {
-    if (email.isBlank()) return@withContext false
-    val bridgeAuth = BridgeProcessManager(context)
-    bridgeAuth.ensureStarted()
-    val body = JSONObject()
-        .put("email", email)
-        .put("saveCurrent", true)
-        .put("restartHub", true)
-        .toString()
-    val res = bridgePost(bridgeAuth, "/api/agy/accounts/switch", body)
-    res?.optBoolean("success", false) == true
 }
 
 internal suspend fun fetchBridgeAccounts(context: Context, kind: AgentKind): List<String> = withContext(Dispatchers.IO) {

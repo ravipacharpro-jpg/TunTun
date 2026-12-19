@@ -28,8 +28,6 @@ object TunTunAdbPairManager {
     val discoveredPairingTarget: StateFlow<String?> = _discoveredPairingTarget
 
     private val _discoveredConnectTarget = MutableStateFlow<String?>(null)
-    val discoveredConnectTarget: StateFlow<String?> = _discoveredConnectTarget
-
     private var nsdManager: NsdManager? = null
     private var pairListener: NsdManager.DiscoveryListener? = null
     private var connectListener: NsdManager.DiscoveryListener? = null

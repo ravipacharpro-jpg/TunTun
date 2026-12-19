@@ -20,7 +20,6 @@ data class OpenCodeIntegration(
     val id: String,
     val name: String,
     val supportsKey: Boolean,
-    val supportsOAuth: Boolean,
     val isConnected: Boolean,
 )
 
@@ -147,18 +146,16 @@ object BridgeCatalog {
             val name = obj.optString("name").ifBlank { id }
             val methods = obj.optJSONArray("methods")
             var hasKey = false
-            var hasOAuth = false
             if (methods != null) {
                 for (j in 0 until methods.length()) {
                     when (methods.optJSONObject(j)?.optString("type")) {
                         "key" -> hasKey = true
-                        "oauth" -> hasOAuth = true
                     }
                 }
             }
             val conns = obj.optJSONArray("connections")
             val connected = conns != null && conns.length() > 0
-            list.add(OpenCodeIntegration(id = id, name = name, supportsKey = hasKey, supportsOAuth = hasOAuth, isConnected = connected))
+            list.add(OpenCodeIntegration(id = id, name = name, supportsKey = hasKey, isConnected = connected))
         }
         list.sortedWith(compareByDescending<OpenCodeIntegration> { it.isConnected }.thenBy { it.name.lowercase() })
     }.getOrDefault(emptyList())
@@ -191,24 +188,4 @@ object BridgeCatalog {
         }
     }
 
-    suspend fun startAntigravityGoogleLogin(bridge: BridgeProcessManager): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val conn = (URL("${BridgeProcessManager.BASE_URL}/api/auth/start-login").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 4000
-                readTimeout = 8000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                bridge.applyAuth(this)
-            }
-            conn.outputStream.use { it.write("{}".toByteArray()) }
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (conn.responseCode !in 200..299) error("Bridge HTTP ${conn.responseCode}: ${text.take(200)}")
-            val json = JSONObject(text)
-            val url = json.optString("url").ifBlank { json.optString("login_url") }
-            if (url.isBlank()) error("No login URL returned by Antigravity Hub")
-            url
-        }
-    }
 }

@@ -228,15 +228,6 @@ func agyFileName() string {
 	return "agy"
 }
 
-// ResolveAgyBinary is the default non-interactive fallback.
-func ResolveAgyBinary() string {
-	bins := FindAllAgyBinaries()
-	if len(bins) > 0 {
-		return bins[0]
-	}
-	return "agy"
-}
-
 // ResolvePatchTarget determines the target binary for CSRF header patching.
 // If the selected binary is < 10 MB (wrapper script), it checks for agy.va39 in the same directory.
 func ResolvePatchTarget(binPath string) string {

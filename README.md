@@ -53,8 +53,7 @@ TunTun Android App (Jetpack Compose)
  ├── core/orchestrator/    OpenCode adapter, Go bridge manager, ModuleManager, Obscura, ADB pairing
  ├── core/vault/           Encrypted Token Vault & GitHub Device OAuth
  ├── feature/chat/         Chat screen, Model Picker, Settings, MCP & Cloud Sync UI
- ├── feature/terminal/     Isolated Linux runtime & terminal bridge
- └── native/bridge/        Local Go HTTP bridge (ports 1250 / 1251)
+ └── bridge/               Local Go HTTP bridge (ports 1250 / 1251)
 ```
 
 ---

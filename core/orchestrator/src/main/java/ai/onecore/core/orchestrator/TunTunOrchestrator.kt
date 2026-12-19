@@ -1392,8 +1392,6 @@ class TunTunOrchestrator(
     }
     private val registry: Map<AgentKind, AgentAdapter> = adapters.associateBy { it.kind }
 
-    fun availableAgents(): List<AgentKind> = registry.keys.toList()
-
     fun abortSession(sessionId: String?) {
         val b = bridge ?: return
         val sid = sessionId ?: return
