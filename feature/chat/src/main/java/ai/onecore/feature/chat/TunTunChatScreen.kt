@@ -4,7 +4,11 @@ import ai.onecore.core.design.ModuleInstallAction
 import ai.onecore.core.design.TunTunMarkdownText
 import ai.onecore.core.design.TunTunTokens
 import ai.onecore.core.design.decodeSampledBitmap
+import ai.onecore.core.design.buddy.Buddy
+import ai.onecore.core.design.buddy.BuddyMood
 import ai.onecore.core.orchestrator.AgentKind
+import ai.onecore.core.orchestrator.agent.ConfirmPolicy
+import ai.onecore.core.orchestrator.agent.RiskCategory
 import ai.onecore.core.orchestrator.AgentStep
 import ai.onecore.core.orchestrator.AppReleaseInfo
 import ai.onecore.core.orchestrator.BridgeCatalog
@@ -227,6 +231,14 @@ private data class AttachedUpload(
     val name: String,
     val localPath: String,
     val mimeType: String,
+)
+
+/** A voice task the model flagged as risky; it only reaches chat after the user allows it. */
+private data class PendingRiskConfirm(
+    val category: RiskCategory,
+    val effect: String,
+    val task: String,
+    val agent: AgentKind,
 )
 
 private fun isImageUpload(upload: AttachedUpload): Boolean {
@@ -568,6 +580,7 @@ fun TunTunChatScreen(
         }
     }
     var pendingTokenRemoval by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingRiskConfirm by remember { mutableStateOf<PendingRiskConfirm?>(null) }
     var pendingAppUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var cachedUpdateApk by remember { mutableStateOf<File?>(null) }
@@ -1042,13 +1055,23 @@ fun TunTunChatScreen(
             val task = result.taskToSend
             if (!task.isNullOrBlank()) {
                 val targetAgent = result.switchAgent ?: activeAgent
-                if (targetAgent != activeAgent || activeCustomAgent != null) {
-                    onSwitchAgentForTalker?.invoke(targetAgent, null)
+                val risk = result.riskCategory
+                if (risk != null && ConfirmPolicy.asks(risk, confirmSend = true)) {
+                    // Money, security, delete and send never reach the agent without a tap.
+                    pendingRiskConfirm = PendingRiskConfirm(risk, result.riskEffect, task, targetAgent)
+                } else {
+                    sendTalkerTask(task, targetAgent)
                 }
-                input = TextFieldValue(task, TextRange(task.length))
-                pendingVoiceSend = true
             }
         }
+    }
+
+    fun sendTalkerTask(task: String, target: AgentKind) {
+        if (target != activeAgent || activeCustomAgent != null) {
+            onSwitchAgentForTalker?.invoke(target, null)
+        }
+        input = TextFieldValue(task, TextRange(task.length))
+        pendingVoiceSend = true
     }
 
     onVoiceCallSpeechResult = { spoken -> handleTalkerSpoken(spoken) }
@@ -2312,11 +2335,15 @@ fun TunTunChatScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.weight(1f),
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Mic,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
+                                    Buddy(
+                                        size = 34.dp,
+                                        mood = when {
+                                            talkerThinking -> BuddyMood.THINKING
+                                            talkerSpeaking || speakingMessageId != null || neuralPlayer != null -> BuddyMood.HAPPY
+                                            isVoiceListening -> BuddyMood.LISTENING
+                                            else -> BuddyMood.IDLE
+                                        },
+                                        level = if (isVoiceListening) voiceRms else 0f,
                                     )
                                     Column {
                                         Text(
@@ -3241,6 +3268,43 @@ fun TunTunChatScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingActionPopup = null }) { Text("Deny") }
+            },
+        )
+    }
+
+    pendingRiskConfirm?.let { risk ->
+        AlertDialog(
+            onDismissRequest = { pendingRiskConfirm = null },
+            title = { Text("Confirm ${risk.category.name.lowercase()} action") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = risk.effect.ifBlank { "TunTun is about to run a sensitive action." },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Surface(
+                        shape = TunTunTokens.Radii.Card,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = risk.task,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp),
+                            maxLines = 8,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    sendTalkerTask(risk.task, risk.agent)
+                    pendingRiskConfirm = null
+                }) { Text("Allow") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRiskConfirm = null }) { Text("Deny") }
             },
         )
     }

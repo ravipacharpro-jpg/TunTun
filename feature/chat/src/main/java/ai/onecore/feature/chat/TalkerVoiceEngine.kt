@@ -2,6 +2,7 @@ package ai.onecore.feature.chat
 
 import ai.onecore.core.orchestrator.AgentKind
 import ai.onecore.core.orchestrator.BridgeProcessManager
+import ai.onecore.core.orchestrator.agent.RiskCategory
 import ai.onecore.core.orchestrator.DynamicIslandPrefs
 import ai.onecore.core.orchestrator.OpenCodeAdapter
 import ai.onecore.core.orchestrator.OrchestratorEvent
@@ -37,6 +38,8 @@ internal data class TalkerDecision(
     val spokenReply: String,
     val switchAgent: AgentKind? = null,
     val taskToSend: String? = null,
+    val riskCategory: RiskCategory? = null,
+    val riskEffect: String = "",
 )
 
 internal suspend fun queryTalkerAssistant(
@@ -72,6 +75,7 @@ internal suspend fun queryTalkerAssistant(
         appendLine("2. Only when the user confirms or clearly asks to execute/send a task (e.g. 'bhej do', 'karo', 'OpenCode mein ye karwa', 'Antigravity pe run kar', 'send it'), output ONE clean complete prompt inside [[SEND_TASK:...]] at the very end.")
         appendLine("3. If the user asks to run it in another tab (e.g. OpenCode, Codex, Antigravity), also add [[SWITCH_AGENT:opencode]] (or codex/antigravity) right before [[SEND_TASK:...]].")
         appendLine("4. Never output markdown code blocks or long lists in your spoken reply.")
+        appendLine("5. If the task spends money, changes security/account, deletes user data, or sends something to others, add [[RISK:money|short effect]] (or security/delete/send) right before [[SEND_TASK:...]]. Otherwise leave it out.")
         if (historyBlock.isNotBlank()) {
             appendLine("\nRecent voice conversation:")
             appendLine(historyBlock)
@@ -114,10 +118,19 @@ internal fun parseTalkerResponse(raw: String): TalkerDecision {
         text = text.replace(m.value, "").trim()
     }
 
+    var risk: RiskCategory? = null
+    var effect = ""
+    val riskRegex = Regex("\\[\\[RISK:([a-zA-Z]+)(?:\\|([^\\]]*))?\\]\\]", RegexOption.IGNORE_CASE)
+    riskRegex.find(text)?.let { m ->
+        risk = runCatching { RiskCategory.valueOf(m.groupValues[1].uppercase()) }.getOrNull()
+        effect = m.groupValues[2].trim()
+        text = text.replace(m.value, "").trim()
+    }
+
     val cleanSpoken = text.ifBlank {
         if (task != null) "Theek hai, main ye task chat mein bhej raha hoon." else "Haan bolo, sun raha hoon."
     }
-    return TalkerDecision(spokenReply = cleanSpoken, switchAgent = switchTo, taskToSend = task)
+    return TalkerDecision(spokenReply = cleanSpoken, switchAgent = switchTo, taskToSend = task, riskCategory = risk, riskEffect = effect)
 }
 
 private var agyTalkerConversationId: String? = null
